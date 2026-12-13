@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/ijaidev/gojent/codjent/internal/provider"
 	"github.com/ijaidev/gojent/codjent/internal/provider/presets"
 )
@@ -112,6 +113,7 @@ func (m *Model) openNewPresetForm(preset presets.Preset) {
 	if cloned.Local {
 		m.form.focus = fieldModels
 	}
+	m.syncInputWidths()
 	m.syncFormFocus()
 	m.mode = viewProviderForm
 	m.clearNotice()
@@ -129,6 +131,7 @@ func (m *Model) openNewCustomForm() {
 		models:       []provider.ModelInfo{},
 		headers:      []provider.Header{},
 	}
+	m.syncInputWidths()
 	m.syncFormFocus()
 	m.mode = viewProviderForm
 	m.clearNotice()
@@ -170,6 +173,7 @@ func (m *Model) openEditForm(cfg provider.Config) {
 		headers:           slices.Clone(cfg.Headers),
 		retainedHeaderSet: retained,
 	}
+	m.syncInputWidths()
 	m.syncFormFocus()
 	m.mode = viewProviderForm
 	m.clearNotice()
@@ -404,74 +408,244 @@ func (m *Model) saveProviderForm() (tea.Model, tea.Cmd) {
 
 func (m *Model) viewProviderForm() string {
 	var b strings.Builder
-	heading := "New Provider"
+	cw := m.contentWidth()
+
+	crumb := "New Provider"
 	if m.form.editingID != "" {
-		heading = "Edit Provider"
+		crumb = "Edit Provider"
+		if name := strings.TrimSpace(m.form.nameInput.Value()); name != "" {
+			crumb = "Edit · " + name
+		}
 	} else if m.form.preset != nil {
-		heading = "New Provider · " + m.form.preset.Name
+		crumb = "New · " + m.form.preset.Name
 	}
-	b.WriteString(m.renderHeader(heading + " (stored locally in SQLite and exposed over ACP)"))
+
+	b.WriteString(m.renderBreadcrumbHeader([]string{"Providers", crumb}, "SQLite · live ACP sync"))
 	b.WriteString(m.renderNotice())
 
-	labelStyle := func(f formField) string {
-		names := []string{"Name", "Wire Format", "Base URL", "API Key", "Models", "Headers"}
-		if m.form.focus == f {
-			return m.styles.labelFocus.Render("▸ " + names[f])
+	if m.isWide() {
+		leftW, rightW := m.splitWidths()
+		formW := leftW + 4
+		sideW := cw - 2 - formW
+		if sideW < 30 {
+			formW, sideW = leftW, rightW
 		}
-		return m.styles.label.Render("  " + names[f])
+		b.WriteString(m.styles.joinSplitPanels(
+			m.renderProviderFormBody(formW), formW,
+			m.renderProviderFormSummaryBody(sideW), sideW,
+		))
+	} else {
+		b.WriteString(m.styles.panel.Width(cw - 2).Render(m.renderProviderFormBody(cw)))
+	}
+
+	b.WriteString("\n\n")
+	hints := []keyHint{
+		{key: "Tab/↑/↓", label: "move"},
+		{key: "←/→", label: "format"},
+		{key: "Enter", label: "next / open"},
+		{key: "Ctrl+F", label: "probe /models"},
+	}
+	if m.form.apiKeySet {
+		hints = append(hints, keyHint{key: "Ctrl+K", label: "clear key"})
+	}
+	hints = append(hints,
+		keyHint{key: "Ctrl+S", label: "save"},
+		keyHint{key: "Esc", label: "cancel"},
+	)
+	b.WriteString(m.styles.renderKeyBar(cw, hints))
+	return b.String()
+}
+
+func (m *Model) renderProviderFormBody(outerW int) string {
+	innerW := panelInnerWidth(outerW)
+	fieldW := max(20, innerW-17)
+
+	inW := max(18, fieldW-4)
+	nameView := m.form.nameInput
+	nameView.Prompt = ""
+	nameView.Width = inW
+	baseView := m.form.baseURLInput
+	baseView.Prompt = ""
+	baseView.Width = inW
+	keyView := m.form.apiKeyInput
+	keyView.Prompt = ""
+	keyView.Width = inW
+
+	labelCell := func(f formField, text string) string {
+		if m.form.focus == f {
+			return m.styles.labelFocus.Render("▌ " + text)
+		}
+		return m.styles.label.Render("  " + text)
+	}
+	boxStyle := func(f formField) lipgloss.Style {
+		if m.form.focus == f {
+			return m.styles.inputBoxFocus.Width(fieldW)
+		}
+		return m.styles.inputBox.Width(fieldW)
 	}
 
 	var rows strings.Builder
-	rows.WriteString(labelStyle(fieldName) + m.form.nameInput.View() + "\n")
+	rows.WriteString(m.styles.renderSectionBar("Connection & Auth", "write-only credentials", innerW) + "\n")
+	rows.WriteString(m.styles.renderRule(innerW) + "\n\n")
+
+	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, labelCell(fieldName, "Name"), boxStyle(fieldName).Render(nameView.View())) + "\n\n")
 
 	formatChips := make([]string, 0, len(provider.Formats()))
 	for index, f := range provider.Formats() {
 		if index == m.form.formatIdx {
-			formatChips = append(formatChips, m.styles.selected.Render(string(f)))
+			formatChips = append(formatChips, m.styles.pillActive.Render(string(f)))
 		} else {
-			formatChips = append(formatChips, m.styles.muted.Render(string(f)))
+			formatChips = append(formatChips, m.styles.pill.Render(string(f)))
 		}
 	}
-	rows.WriteString(labelStyle(fieldFormat) + strings.Join(formatChips, " ") + "\n")
-	rows.WriteString(labelStyle(fieldBaseURL) + m.form.baseURLInput.View() + "\n")
+	fmtContent := strings.Join(formatChips, " ")
+	if lipgloss.Width(fmtContent) > fieldW-2 {
+		fmtContent = m.styles.pillActive.Render("‹ "+string(m.currentFormat())+" ›") + "  " + m.styles.subtle.Render("←/→ to switch")
+	}
+	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, labelCell(fieldFormat, "Wire Format"), boxStyle(fieldFormat).Render(fmtContent)) + "\n\n")
 
-	keySuffix := ""
+	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, labelCell(fieldBaseURL, "Base URL"), boxStyle(fieldBaseURL).Render(baseView.View())) + "\n\n")
+
+	keyLine := keyView.View()
 	switch {
 	case m.form.clearAPIKey:
-		keySuffix = "  " + m.styles.danger.Render("[will clear stored key]")
+		keyLine += "\n" + m.styles.pillDanger.Render("✕ will clear stored key on save")
 	case m.form.apiKeySet && strings.TrimSpace(m.form.apiKeyInput.Value()) == "":
-		keySuffix = "  " + m.styles.badgeOK.Render("[key set]")
+		keyLine += "\n" + m.styles.badgeOK.Render("● stored key kept") + " " + m.styles.subtle.Render("(Ctrl+K to clear)")
 	}
-	rows.WriteString(labelStyle(fieldAPIKey) + m.form.apiKeyInput.View() + keySuffix + "\n\n")
+	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, labelCell(fieldAPIKey, "API Key"), boxStyle(fieldAPIKey).Render(keyLine)) + "\n\n")
 
-	modelSummary := fmt.Sprintf("%d selected", len(m.form.models))
-	if m.form.defaultModel != "" {
-		modelSummary += fmt.Sprintf(" · default: ★ %s", m.form.defaultModel)
-	}
+	rows.WriteString(m.styles.renderSectionBar("Capabilities", "press Enter to configure", innerW) + "\n")
+	rows.WriteString(m.styles.renderRule(innerW) + "\n\n")
+
+	// Models interactive row
+	modelMain := fmt.Sprintf("%d selected", len(m.form.models))
+	modelSub := ""
 	if len(m.form.models) == 0 {
-		modelSummary = "none selected — press Enter to pick or Ctrl+F to probe /models"
-	} else {
-		modelSummary += "  (Enter to search/edit, Ctrl+F to discover)"
+		modelMain = "none selected"
+		modelSub = " — Enter to pick · Ctrl+F probe"
+	} else if m.form.defaultModel != "" {
+		modelSub = " · ★ " + m.form.defaultModel
 	}
-	if m.form.focus == fieldModels {
-		rows.WriteString(labelStyle(fieldModels) + m.styles.selected.Render(modelSummary) + "\n")
-	} else {
-		rows.WriteString(labelStyle(fieldModels) + modelSummary + "\n")
+	modelFocus := m.form.focus == fieldModels
+	modelValStyle := m.styles.normal
+	if len(m.form.models) == 0 {
+		modelValStyle = m.styles.badgeWarn
+	} else if modelFocus {
+		modelValStyle = m.styles.strong
+	}
+	modelAction := "Enter ▸"
+	modelContentW := max(12, innerW-lipgloss.Width(modelAction)-4)
+	modelLine := m.styles.renderSelectableRow(innerW, modelFocus,
+		rowSeg{text: padRightPlain("Models", 11) + " ", style: m.styles.muted},
+		rowSeg{text: padRightPlain(modelMain+modelSub, max(8, modelContentW-11)) + " ", style: modelValStyle},
+		rowSeg{text: modelAction, style: m.styles.accent},
+	)
+	rows.WriteString(modelLine + "\n")
+
+	// Headers interactive row
+	headerFocus := m.form.focus == fieldHeaders
+	headerMain := fmt.Sprintf("%d configured", len(m.form.headers))
+	if len(m.form.headers) == 0 {
+		headerMain = "0 configured (static / dynamic)"
+	}
+	headerValStyle := m.styles.muted
+	if len(m.form.headers) > 0 {
+		headerValStyle = m.styles.normal
+	}
+	if headerFocus {
+		headerValStyle = m.styles.strong
+	}
+	headerAction := "Enter ▸"
+	headerContentW := max(12, innerW-lipgloss.Width(headerAction)-4)
+	headerLine := m.styles.renderSelectableRow(innerW, headerFocus,
+		rowSeg{text: padRightPlain("Headers", 11) + " ", style: m.styles.muted},
+		rowSeg{text: padRightPlain(headerMain, max(8, headerContentW-11)) + " ", style: headerValStyle},
+		rowSeg{text: headerAction, style: m.styles.accent},
+	)
+	rows.WriteString(headerLine)
+
+	return rows.String()
+}
+
+func (m *Model) renderProviderFormSummaryBody(outerW int) string {
+	innerW := panelInnerWidth(outerW)
+	var b strings.Builder
+
+	nameTrim := strings.TrimSpace(m.form.nameInput.Value())
+	var statusPill string
+	switch {
+	case nameTrim == "":
+		statusPill = m.styles.pillWarn.Render("⚠ needs name")
+	case len(m.form.models) == 0:
+		statusPill = m.styles.pillWarn.Render("⚠ 0 models")
+	default:
+		statusPill = m.styles.pillOK.Render("● ready to save")
 	}
 
-	headerSummary := fmt.Sprintf("%d configured  (Enter to edit static/dynamic headers)", len(m.form.headers))
-	if m.form.focus == fieldHeaders {
-		rows.WriteString(labelStyle(fieldHeaders) + m.styles.selected.Render(headerSummary) + "\n")
+	title := m.styles.strong.Render("Live Preview")
+	gap := max(1, innerW-lipgloss.Width(title)-lipgloss.Width(statusPill))
+	b.WriteString(title + strings.Repeat(" ", gap) + statusPill + "\n")
+	b.WriteString(m.styles.renderRule(innerW) + "\n")
+
+	const kw = 8
+	b.WriteString(m.styles.renderKV("Name", fallbackString(nameTrim, "(unnamed)"), kw, innerW) + "\n")
+	b.WriteString(m.styles.renderKV("Format", string(m.currentFormat()), kw, innerW) + "\n")
+
+	keyStatus := "not set"
+	switch {
+	case strings.TrimSpace(m.form.apiKeyInput.Value()) != "":
+		keyStatus = "new key entered (masked)"
+	case m.form.clearAPIKey:
+		keyStatus = "will be cleared"
+	case m.form.apiKeySet:
+		keyStatus = "stored (write-only)"
+	}
+	b.WriteString(m.styles.renderKV("API Key", keyStatus, kw, innerW) + "\n")
+
+	b.WriteString("\n" + m.styles.renderRule(innerW) + "\n")
+	b.WriteString(m.styles.section.Render(fmt.Sprintf("Selected Models (%d)", len(m.form.models))) + "\n")
+	if len(m.form.models) == 0 {
+		b.WriteString(m.styles.muted.Render("Press Ctrl+F to probe /models or select Models and press Enter.") + "\n")
 	} else {
-		rows.WriteString(labelStyle(fieldHeaders) + m.styles.muted.Render(headerSummary) + "\n")
+		maxShow := 6
+		shown := 0
+		if m.form.defaultModel != "" {
+			b.WriteString(m.styles.badgeStar.Render("★ ") + m.styles.strong.Render(truncatePlain(m.form.defaultModel, innerW-2)) + "\n")
+			shown++
+		}
+		for _, info := range m.form.models {
+			if info.ID == m.form.defaultModel {
+				continue
+			}
+			if shown >= maxShow {
+				break
+			}
+			b.WriteString(m.styles.muted.Render(truncatePlain("· "+info.ID, innerW)) + "\n")
+			shown++
+		}
+		if len(m.form.models) > shown {
+			b.WriteString(m.styles.subtle.Render(fmt.Sprintf("  +%d more model(s)", len(m.form.models)-shown)) + "\n")
+		}
 	}
 
-	b.WriteString(m.styles.panel.Render(strings.TrimRight(rows.String(), "\n")))
-	b.WriteString("\n")
-	help := "Tab/↑/↓ move · ←/→ change format · Enter open sub-editor · Ctrl+F discover models · Ctrl+S save · Esc cancel"
-	if m.form.apiKeySet {
-		help = "Tab/↑/↓ move · Ctrl+K toggle clear key · Enter open sub-editor · Ctrl+F discover · Ctrl+S save · Esc cancel"
+	if len(m.form.headers) > 0 {
+		b.WriteString("\n" + m.styles.renderRule(innerW) + "\n")
+		b.WriteString(m.styles.section.Render(fmt.Sprintf("Custom Headers (%d)", len(m.form.headers))) + "\n")
+		for i, h := range m.form.headers {
+			if i >= 4 {
+				b.WriteString(m.styles.subtle.Render(fmt.Sprintf("  +%d more header(s)", len(m.form.headers)-i)) + "\n")
+				break
+			}
+			tag := "static"
+			if headerIsMasked(h) {
+				tag = "secret"
+			} else if h.Dynamic {
+				tag = "dynamic"
+			}
+			b.WriteString(m.styles.muted.Render(truncatePlain(fmt.Sprintf("· %s [%s]", h.Name, tag), innerW)) + "\n")
+		}
 	}
-	b.WriteString(m.styles.help.Render(help))
-	return b.String()
+
+	return strings.TrimRight(b.String(), "\n")
 }

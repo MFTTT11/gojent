@@ -9,6 +9,8 @@ Until v1, minor releases may include breaking changes; call them out explicitly.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-13
+
 ### Added
 
 - Open-standard `AGENTS.md` / `AGENTS.override.md` instruction discovery (`~/.agents/` global, git-root-to-`cwd` ancestor walk, and sorted additional workspace roots) with a configurable combined 32 KiB byte cap (`--project-doc-max-bytes` / `CODJENT_PROJECT_DOC_MAX_BYTES`), cache-safe lazy loading of deeper subdirectory instruction files on first file touch via tool-result attachment, and subagent inheritance for each subagent's effective workspace or git worktree.
@@ -21,6 +23,7 @@ Until v1, minor releases may include breaking changes; call them out explicitly.
 
 ### Changed
 
+- Redesigned the `codjent` Bubble Tea TUI with a unified top navigation bar (`Providers` / `MCP Servers` tabs with `Tab` switching and breadcrumb trails on sub-views), equal-height master–detail inspector panes on wide terminals, aligned tabular lists with bleed-free full-width row highlighting, grouped form fields with live preview cards, danger-styled delete confirmation modals, responsive `80×24` layout fitting without clipping, `PgUp`/`PgDn`/`g`/`G` list navigation, and auto-wrapping keycap footers.
 - Upgraded `github.com/ijaidev/gojent/mcp` from `v0.3.0` to `v0.4.0`.
 
 ## [0.7.0] - 2026-12-12
@@ -198,7 +201,8 @@ Until v1, minor releases may include breaking changes; call them out explicitly.
   persistence, runtime provider settings catalog, HTTP/SSE API, image
   attachments, and workspace tools.
 
-[Unreleased]: https://github.com/ijaidev/gojent/compare/codjent/v0.7.0...HEAD
+[Unreleased]: https://github.com/ijaidev/gojent/compare/codjent/v0.8.0...HEAD
+[0.8.0]: https://github.com/ijaidev/gojent/releases/tag/codjent/v0.8.0
 [0.7.0]: https://github.com/ijaidev/gojent/releases/tag/codjent/v0.7.0
 [0.6.0]: https://github.com/ijaidev/gojent/releases/tag/codjent/v0.6.0
 [0.5.0]: https://github.com/ijaidev/gojent/releases/tag/codjent/v0.5.0

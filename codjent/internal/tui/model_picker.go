@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/ijaidev/gojent/codjent/internal/provider"
 	"github.com/ijaidev/gojent/codjent/internal/provider/presets"
 )
@@ -101,6 +102,7 @@ func (m *Model) openModelPicker() {
 		options:     options,
 		selected:    selected,
 	}
+	m.syncInputWidths()
 	m.mode = viewModelPicker
 	m.clearNotice()
 }
@@ -279,6 +281,18 @@ func (m *Model) updateModelPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+	case "pgup":
+		if m.modelPicker.cursor > 0 {
+			m.modelPicker.cursor = max(0, m.modelPicker.cursor-pageSize)
+			m.modelPicker.offset = clampOffset(m.modelPicker.cursor, m.modelPicker.offset, len(filtered), pageSize)
+		}
+		return m, nil
+	case "pgdown":
+		if len(filtered) > 0 {
+			m.modelPicker.cursor = min(len(filtered)-1, m.modelPicker.cursor+pageSize)
+			m.modelPicker.offset = clampOffset(m.modelPicker.cursor, m.modelPicker.offset, len(filtered), pageSize)
+		}
+		return m, nil
 	case " ":
 		if len(filtered) > 0 && m.modelPicker.cursor < len(filtered) {
 			id := filtered[m.modelPicker.cursor].id
@@ -371,89 +385,190 @@ func (m *Model) updateModelPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) modelPageSize() int {
-	size := m.height - 16
+	chrome := 18
+	if m.isCompact() {
+		chrome = 15
+	}
+	size := m.height - chrome
 	if size < 6 {
 		return 6
 	}
-	if size > 18 {
-		return 18
+	if size > 16 {
+		return 16
 	}
 	return size
 }
 
 func (m *Model) viewModelPicker() string {
 	var b strings.Builder
-	subtitle := fmt.Sprintf("%d selected · default: %s", len(m.form.models), fallbackString(m.form.defaultModel, "(none)"))
+	cw := m.contentWidth()
+	innerW := panelInnerWidth(cw)
+
+	provName := fallbackString(strings.TrimSpace(m.form.nameInput.Value()), "Provider")
+	rightPill := fmt.Sprintf("%d selected · ★ %s", len(m.form.models), fallbackString(m.form.defaultModel, "none"))
 	if m.modelPicker.discovering {
-		subtitle = m.spinner.View() + " Probing endpoint for models..."
+		rightPill = m.spinner.View() + " probing /models…"
 	}
-	b.WriteString(m.renderHeader("Select Models · " + subtitle))
+	b.WriteString(m.renderBreadcrumbHeader([]string{"Providers", provName, "Models"}, rightPill))
 	b.WriteString(m.renderNotice())
 
-	var content strings.Builder
 	if m.modelPicker.addingCustom {
+		modalW := min(cw, 74)
+		mInner := panelInnerWidth(modalW)
+		inView := m.modelPicker.customInput
+		inView.Prompt = ""
+		inView.Width = max(20, mInner-6)
+
+		var content strings.Builder
 		content.WriteString(m.styles.section.Render("Add Custom Model ID") + "\n")
-		content.WriteString("Model ID: " + m.modelPicker.customInput.View() + "\n\n")
-		content.WriteString(m.styles.muted.Render("Enter add & select · Esc cancel"))
-		b.WriteString(m.styles.panel.Render(content.String()))
+		content.WriteString(m.styles.muted.Render("Enter any exact model identifier accepted by this provider endpoint.") + "\n\n")
+		content.WriteString(m.styles.inputBoxFocus.Width(mInner).Render(inView.View()) + "\n\n")
+		content.WriteString(m.styles.renderKeyBar(mInner, []keyHint{
+			{key: "Enter", label: "add & select"},
+			{key: "Esc", label: "cancel"},
+		}))
+		b.WriteString(m.styles.panelFocus.Width(modalW - 2).Render(content.String()))
 		return b.String()
 	}
 
-	content.WriteString("Search: " + m.modelPicker.search.View() + "\n\n")
-
 	filtered := m.filteredModelOptions()
+	var content strings.Builder
+
+	countLabel := fmt.Sprintf("%d selected · %d matching / %d total", len(m.form.models), len(filtered), len(m.modelPicker.options))
+	content.WriteString(m.styles.renderSectionBar("Model Catalog", countLabel, innerW) + "\n")
+
+	searchView := m.modelPicker.search
+	searchView.Prompt = ""
+	searchView.Width = max(20, innerW-10)
+	content.WriteString(m.styles.inputBoxFocus.Width(innerW).Render(m.styles.accent.Render("⌕ ")+searchView.View()) + "\n\n")
+
 	pageSize := m.modelPageSize()
 	if len(filtered) == 0 {
-		content.WriteString(m.styles.muted.Render("No models in list yet. Press Ctrl+F to probe the endpoint or Ctrl+A to add a custom model ID."))
+		if strings.TrimSpace(m.modelPicker.search.Value()) != "" {
+			content.WriteString(m.styles.muted.Render("No models match your search. Press Ctrl+A to add a custom model ID."))
+		} else {
+			content.WriteString(m.styles.muted.Render("No models in list yet. Press Ctrl+F to probe /models or Ctrl+A to add a custom model ID."))
+		}
 	} else {
+		m.modelPicker.offset = clampOffset(m.modelPicker.cursor, m.modelPicker.offset, len(filtered), pageSize)
 		end := min(len(filtered), m.modelPicker.offset+pageSize)
+
+		// Responsive column widths inside innerW (2 lead + 6 check/star = 8 fixed).
+		ctxW := 8
+		reasonW := 21
+		if innerW < 84 {
+			reasonW = 16
+		}
+		rem := innerW - 8 - ctxW - 2 - reasonW - 2
+		idW := rem * 52 / 100
+		if idW < 18 {
+			idW = 18
+		}
+		nameW := max(0, rem-idW-2)
+
+		hdr := "  " +
+			padRightPlain("SEL", 6) +
+			padRightPlain("MODEL ID", idW) + "  "
+		if nameW >= 10 {
+			hdr += padRightPlain("NAME", nameW) + "  "
+		}
+		hdr += padRightPlain("CTX", ctxW) + "  " + padRightPlain("CAPABILITIES", reasonW)
+		content.WriteString(m.styles.tableHeader.Render(truncatePlain(hdr, innerW)) + "\n")
+
 		for index := m.modelPicker.offset; index < end; index++ {
 			opt := filtered[index]
-			checked := "[ ]"
-			if m.modelPicker.selected[opt.id] {
-				checked = m.styles.badgeOK.Render("[x]")
+			isSel := m.modelPicker.selected[opt.id]
+			isDef := opt.id == m.form.defaultModel && isSel
+			isCur := index == m.modelPicker.cursor
+
+			checkText := "[ ] "
+			checkStyle := m.styles.subtle
+			if isSel {
+				checkText = "[x] "
+				checkStyle = m.styles.badgeOK
 			}
-			star := "  "
-			if opt.id == m.form.defaultModel && m.modelPicker.selected[opt.id] {
-				star = m.styles.badgeStar.Render("★ ")
+
+			starText := "  "
+			starStyle := m.styles.subtle
+			if isDef {
+				starText = "★ "
+				starStyle = m.styles.badgeStar
 			}
-			meta := make([]string, 0, 3)
-			if opt.name != "" && opt.name != opt.id {
-				meta = append(meta, opt.name)
+
+			var idStyle lipgloss.Style
+			switch {
+			case isCur || isDef:
+				idStyle = m.styles.strong
+			case isSel:
+				idStyle = m.styles.normal
+			default:
+				idStyle = m.styles.muted
 			}
-			if opt.contextWindow > 0 {
-				meta = append(meta, fmt.Sprintf("%dk ctx", opt.contextWindow/1000))
+
+			ctxText := formatContextCompact(opt.contextWindow)
+			if ctxText == "" {
+				ctxText = "—"
 			}
+
+			caps := make([]string, 0, 2)
 			if len(opt.reasoningLevels) > 0 {
-				meta = append(meta, formatModelReasoningSummary(opt.reasoningLevels))
+				caps = append(caps, formatModelReasoningSummary(opt.reasoningLevels))
 			} else if opt.reasoning {
-				meta = append(meta, "reasoning")
+				caps = append(caps, "reasoning")
 			}
 			if opt.custom {
-				meta = append(meta, "custom")
+				caps = append(caps, "custom")
 			} else if opt.discovered {
-				meta = append(meta, "discovered")
+				caps = append(caps, "discovered")
 			}
-			line := fmt.Sprintf("%s %s%s", checked, star, opt.id)
-			if len(meta) > 0 {
-				line += "  " + m.styles.muted.Render(strings.Join(meta, " · "))
+			capText := strings.Join(caps, " · ")
+			capStyle := m.styles.subtle
+			if len(opt.reasoningLevels) > 0 || opt.reasoning {
+				capStyle = m.styles.badgeInfo
 			}
-			if index == m.modelPicker.cursor {
-				content.WriteString(m.styles.selected.Render("▸ "+line) + "\n")
-			} else {
-				content.WriteString(m.styles.normal.Render("  "+line) + "\n")
+			if opt.custom || opt.discovered {
+				capStyle = m.styles.badgeWarn
 			}
+
+			segs := []rowSeg{
+				{text: checkText, style: checkStyle},
+				{text: starText, style: starStyle},
+				{text: padRightPlain(opt.id, idW) + "  ", style: idStyle},
+			}
+			if nameW >= 10 {
+				dispName := opt.name
+				if dispName == opt.id {
+					dispName = ""
+				}
+				segs = append(segs, rowSeg{text: padRightPlain(dispName, nameW) + "  ", style: m.styles.muted})
+			}
+			segs = append(segs,
+				rowSeg{text: padRightPlain(ctxText, ctxW) + "  ", style: m.styles.muted},
+				rowSeg{text: truncatePlain(capText, reasonW), style: capStyle},
+			)
+			content.WriteString(m.styles.renderSelectableRow(innerW, isCur, segs...) + "\n")
 		}
-		if len(filtered) > pageSize {
-			content.WriteString("\n" + m.styles.muted.Render(fmt.Sprintf("Showing %d–%d of %d matching models", m.modelPicker.offset+1, end, len(filtered))))
+		if scroll := renderScrollBar(m.modelPicker.offset, pageSize, len(filtered)); scroll != "" {
+			content.WriteString("\n" + m.styles.muted.Render(scroll))
 		}
 	}
 
-	b.WriteString(m.styles.panel.Render(strings.TrimRight(content.String(), "\n")))
-	b.WriteString("\n")
-	b.WriteString(m.styles.help.Render(
-		"type to search · ↑/↓ move · Space toggle · Ctrl+T select/clear all · Enter set default ★ · Ctrl+A custom ID · Ctrl+F live probe · Ctrl+R reset defaults · Esc done",
-	))
+	b.WriteString(m.styles.panel.Width(cw - 2).Render(strings.TrimRight(content.String(), "\n")))
+	b.WriteString("\n\n")
+	hints := []keyHint{
+		{key: "type", label: "search"},
+		{key: "↑/↓", label: "move"},
+		{key: "Space", label: "toggle"},
+		{key: "Enter", label: "set default ★"},
+		{key: "Ctrl+T", label: "all/none"},
+		{key: "Ctrl+A", label: "custom ID"},
+		{key: "Ctrl+F", label: "probe /models"},
+	}
+	if m.form.preset != nil {
+		hints = append(hints, keyHint{key: "Ctrl+R", label: "defaults"})
+	}
+	hints = append(hints, keyHint{key: "Esc", label: "done"})
+	b.WriteString(m.styles.renderKeyBar(cw, hints))
 	return b.String()
 }
 

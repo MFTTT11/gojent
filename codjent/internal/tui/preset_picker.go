@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/ijaidev/gojent/codjent/internal/provider/presets"
 )
 
@@ -19,6 +20,7 @@ func (m *Model) openPresetPicker() {
 	m.presetFilter.Focus()
 	m.presetCursor = 0
 	m.presetOffset = 0
+	m.syncInputWidths()
 	m.clearNotice()
 }
 
@@ -62,6 +64,18 @@ func (m *Model) updatePresetPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.presetOffset = clampOffset(m.presetCursor, m.presetOffset, len(choices), m.presetPageSize())
 		}
 		return m, nil
+	case "pgup":
+		if m.presetCursor > 0 {
+			m.presetCursor = max(0, m.presetCursor-m.presetPageSize())
+			m.presetOffset = clampOffset(m.presetCursor, m.presetOffset, len(choices), m.presetPageSize())
+		}
+		return m, nil
+	case "pgdown":
+		if len(choices) > 0 {
+			m.presetCursor = min(len(choices)-1, m.presetCursor+m.presetPageSize())
+			m.presetOffset = clampOffset(m.presetCursor, m.presetOffset, len(choices), m.presetPageSize())
+		}
+		return m, nil
 	case "enter":
 		if len(choices) == 0 {
 			return m, nil
@@ -96,60 +110,194 @@ func (m *Model) updatePresetPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) presetPageSize() int {
-	return m.listPageSize(15, 16)
+	chrome := 16
+	if m.isCompact() {
+		chrome = 14
+	}
+	return m.listPageSize(chrome, 16)
 }
 
 func (m *Model) viewPresetPicker() string {
 	var b strings.Builder
-	b.WriteString(m.renderHeader("Select a provider preset or start from a custom configuration"))
+	cw := m.contentWidth()
+
+	b.WriteString(m.renderBreadcrumbHeader([]string{"Providers", "Add Provider"}, m.catalogStatusLabel()))
 	b.WriteString(m.renderNotice())
 
-	var content strings.Builder
-	content.WriteString(m.styles.section.Render("Add Provider") + "\n")
-	content.WriteString("Filter: " + m.presetFilter.View() + "\n\n")
-
 	choices := m.filteredPresets()
+	if m.presetCursor >= len(choices) && len(choices) > 0 {
+		m.presetCursor = len(choices) - 1
+	}
+
+	if m.isWide() {
+		leftW, rightW := m.splitWidths()
+		leftBody := m.renderPresetListBody(leftW, choices)
+		var rightBody string
+		if len(choices) > 0 {
+			rightBody = m.renderPresetInspectorBody(rightW, choices[m.presetCursor])
+		} else {
+			rightBody = m.styles.muted.Render("No preset selected.")
+		}
+		b.WriteString(m.styles.joinSplitPanels(leftBody, leftW, rightBody, rightW))
+	} else {
+		b.WriteString(m.styles.panel.Width(cw - 2).Render(m.renderPresetListBody(cw, choices)))
+	}
+
+	b.WriteString("\n\n")
+	b.WriteString(m.styles.renderKeyBar(cw, []keyHint{
+		{key: "type", label: "filter"},
+		{key: "↑/↓", label: "move"},
+		{key: "Enter", label: "select"},
+		{key: "Ctrl+R", label: "refresh catalog"},
+		{key: "Esc", label: "back"},
+	}))
+	return b.String()
+}
+
+func (m *Model) renderPresetListBody(outerW int, choices []presetChoice) string {
+	innerW := panelInnerWidth(outerW)
+	var content strings.Builder
+
+	countLabel := fmt.Sprintf("%d options", len(choices))
+	content.WriteString(m.styles.renderSectionBar("Choose Provider Preset", countLabel, innerW) + "\n")
+	searchView := m.presetFilter
+	searchView.Prompt = ""
+	searchView.Width = max(16, innerW-8)
+	searchLine := m.styles.inputBoxFocus.Width(innerW).Render(m.styles.accent.Render("⌕ ") + searchView.View())
+	content.WriteString(searchLine + "\n\n")
+
 	pageSize := m.presetPageSize()
 	if len(choices) == 0 {
-		content.WriteString(m.styles.muted.Render("No presets match your filter."))
+		content.WriteString(m.styles.muted.Render("No presets match your filter. Clear search or try 'custom'."))
 	} else {
 		m.presetOffset = clampOffset(m.presetCursor, m.presetOffset, len(choices), pageSize)
 		end := min(len(choices), m.presetOffset+pageSize)
+
+		nameW := 25
+		fmtW := 18
+		if innerW < 64 {
+			nameW = 20
+			fmtW = 17
+		}
+		metaW := max(8, innerW-2-2-nameW-2-fmtW-2)
+
+		hdr := "  " +
+			"  " +
+			padRightPlain("PROVIDER", nameW) + "  " +
+			padRightPlain("FORMAT", fmtW) + "  " +
+			padRightPlain("MODELS", metaW)
+		content.WriteString(m.styles.tableHeader.Render(truncatePlain(hdr, innerW)) + "\n")
+
 		for index := m.presetOffset; index < end; index++ {
 			choice := &choices[index]
 			selected := index == m.presetCursor
-			var line string
-			if choice.custom {
-				line = "Custom Provider  " + m.styles.muted.Render("(enter format, base URL, and discover or type models)")
-			} else {
-				p := &choice.preset
-				meta := []string{
-					fmt.Sprintf("[%s]", p.Format),
-					p.BaseURL,
-				}
-				if p.Local {
-					meta = append(meta, "local · live discovery")
-				} else {
-					meta = append(meta, fmt.Sprintf("%d default / %d total models", len(p.RecommendedModels()), len(p.Models)))
-				}
-				if envName := p.DetectedEnvVar(); envName != "" {
-					meta = append(meta, m.styles.badgeOK.Render("$"+envName+" set"))
-				}
-				line = p.Name + "  " + m.styles.muted.Render(strings.Join(meta, " · "))
-			}
-			if selected {
-				content.WriteString(m.styles.selected.Render("▸ "+line) + "\n")
-			} else {
-				content.WriteString(m.styles.normal.Render("  "+line) + "\n")
-			}
+			content.WriteString(m.renderPresetRow(choice, selected, innerW, nameW, fmtW, metaW) + "\n")
 		}
-		if len(choices) > pageSize {
-			content.WriteString("\n" + m.styles.muted.Render(fmt.Sprintf("Showing %d–%d of %d presets", m.presetOffset+1, end, len(choices))))
+		if scroll := renderScrollBar(m.presetOffset, pageSize, len(choices)); scroll != "" {
+			content.WriteString("\n" + m.styles.muted.Render(scroll))
 		}
 	}
 
-	b.WriteString(m.styles.panel.Render(strings.TrimRight(content.String(), "\n")))
-	b.WriteString("\n")
-	b.WriteString(m.styles.help.Render("type to filter · ↑/↓ move · Enter select · Ctrl+R refresh catalog · Esc back"))
-	return b.String()
+	return strings.TrimRight(content.String(), "\n")
+}
+
+func (m *Model) renderPresetRow(choice *presetChoice, selected bool, innerW, nameW, fmtW, metaW int) string {
+	nameStyle := m.styles.normal
+	if selected {
+		nameStyle = m.styles.strong
+	}
+	if choice.custom {
+		return m.styles.renderSelectableRow(innerW, selected,
+			rowSeg{text: "+ ", style: m.styles.accent},
+			rowSeg{text: padRightPlain("Custom Provider", nameW) + "  ", style: nameStyle},
+			rowSeg{text: padRightPlain("manual", fmtW) + "  ", style: m.styles.muted},
+			rowSeg{text: truncatePlain("any endpoint", metaW), style: m.styles.subtle},
+		)
+	}
+
+	p := &choice.preset
+	icon := "◆ "
+	iconStyle := m.styles.badgeInfo
+	modelSummary := fmt.Sprintf("%d/%d", len(p.RecommendedModels()), len(p.Models))
+	if p.Local {
+		icon = "◇ "
+		iconStyle = m.styles.badgeWarn
+		modelSummary = "local"
+	}
+	if envName := p.DetectedEnvVar(); envName != "" {
+		modelSummary += " · $" + envName
+	}
+	metaStyle := m.styles.muted
+	if p.DetectedEnvVar() != "" {
+		metaStyle = m.styles.badgeOK
+	}
+
+	return m.styles.renderSelectableRow(innerW, selected,
+		rowSeg{text: icon, style: iconStyle},
+		rowSeg{text: padRightPlain(p.Name, nameW) + "  ", style: nameStyle},
+		rowSeg{text: padRightPlain(string(p.Format), fmtW) + "  ", style: m.styles.muted},
+		rowSeg{text: truncatePlain(modelSummary, metaW), style: metaStyle},
+	)
+}
+
+func (m *Model) renderPresetInspectorBody(outerW int, choice presetChoice) string {
+	innerW := panelInnerWidth(outerW)
+	var b strings.Builder
+
+	if choice.custom {
+		b.WriteString(m.styles.strong.Render("Custom Provider") + "\n")
+		b.WriteString(m.styles.renderRule(innerW) + "\n\n")
+		b.WriteString(m.styles.muted.Render("Connect any OpenAI-compatible, Anthropic, or Google endpoint.") + "\n\n")
+		b.WriteString(m.styles.normal.Render("• Choose wire format & base URL") + "\n")
+		b.WriteString(m.styles.normal.Render("• Probe /models live (Ctrl+F)") + "\n")
+		b.WriteString(m.styles.normal.Render("• Or type model IDs manually") + "\n")
+		b.WriteString(m.styles.normal.Render("• Add static/dynamic headers"))
+		return b.String()
+	}
+
+	p := &choice.preset
+	kindPill := m.styles.pill.Render("cloud")
+	if p.Local {
+		kindPill = m.styles.pillWarn.Render("local")
+	}
+	titleW := max(8, innerW-lipgloss.Width(kindPill)-1)
+	title := m.styles.strong.Render(truncatePlain(p.Name, titleW))
+	gap := max(1, innerW-lipgloss.Width(title)-lipgloss.Width(kindPill))
+	b.WriteString(title + strings.Repeat(" ", gap) + kindPill + "\n")
+	b.WriteString(m.styles.renderRule(innerW) + "\n")
+
+	const kw = 9
+	b.WriteString(m.styles.renderKV("Format", string(p.Format), kw, innerW) + "\n")
+	b.WriteString(m.styles.renderKV("Endpoint", p.BaseURL, kw, innerW) + "\n")
+	if envName := p.DetectedEnvVar(); envName != "" {
+		b.WriteString(m.styles.muted.Render(padRightPlain("Env Var", kw)) + " " + m.styles.badgeOK.Render("$"+envName+" detected") + "\n")
+	}
+	if len(p.Headers) > 0 {
+		b.WriteString(m.styles.renderKV("Headers", fmt.Sprintf("%d prebuilt", len(p.Headers)), kw, innerW) + "\n")
+	}
+
+	b.WriteString("\n" + m.styles.renderRule(innerW) + "\n")
+	if p.Local {
+		b.WriteString(m.styles.section.Render("Live Discovery") + "\n")
+		b.WriteString(m.styles.muted.Render("Local server models are probed on demand with Ctrl+F or added manually."))
+	} else {
+		recs := p.RecommendedModels()
+		b.WriteString(m.styles.section.Render(fmt.Sprintf("Pre-selected Models (%d of %d)", len(recs), len(p.Models))) + "\n")
+		maxShow := 7
+		for i, rm := range recs {
+			if i >= maxShow {
+				b.WriteString(m.styles.subtle.Render(fmt.Sprintf("  +%d more pre-selected", len(recs)-maxShow)) + "\n")
+				break
+			}
+			prefix := "· "
+			st := m.styles.muted
+			if rm.ID == p.DefaultModel {
+				prefix = "★ "
+				st = m.styles.badgeStar
+			}
+			b.WriteString(st.Render(prefix) + m.styles.normal.Render(truncatePlain(rm.ID, innerW-2)) + "\n")
+		}
+	}
+
+	return strings.TrimRight(b.String(), "\n")
 }

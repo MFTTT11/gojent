@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/ijaidev/gojent/codjent/internal/mcpcfg"
 	"github.com/ijaidev/gojent/codjent/internal/provider"
 	"github.com/ijaidev/gojent/codjent/internal/provider/presets"
@@ -168,6 +169,10 @@ func NewModel(ctx context.Context, opts Options) (*Model, error) {
 		presetFilter:  filter,
 	}
 	m.reloadConfigs()
+	if m.mcpStore != nil {
+		m.reloadMCPServers()
+	}
+	m.syncInputWidths()
 	return m, nil
 }
 
@@ -182,6 +187,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = typed.Width
 		m.height = typed.Height
+		m.syncInputWidths()
 		m.clampAllOffsets()
 		return m, nil
 	case spinner.TickMsg:
@@ -276,7 +282,82 @@ func (m *Model) View() string {
 	case viewMCPForm:
 		body = m.viewMCPForm()
 	}
+	if m.isCompact() {
+		return m.styles.appCompact.Render(body)
+	}
 	return m.styles.app.Render(body)
+}
+
+func (m *Model) isCompact() bool {
+	return m.width < 92 || m.height < 26
+}
+
+func (m *Model) isWide() bool {
+	return m.width >= 104
+}
+
+// contentWidth returns the total outer usable width inside the root padding.
+func (m *Model) contentWidth() int {
+	pad := 4
+	if m.isCompact() {
+		pad = 2
+	}
+	w := m.width - pad
+	if w < 56 {
+		w = 56
+	}
+	if w > 144 {
+		w = 144
+	}
+	return w
+}
+
+// panelInnerWidth returns the text content width inside a rounded bordered
+// panel with Padding(1, 2) (2 border cols + 4 horizontal padding cols = 6).
+func panelInnerWidth(outerWidth int) int {
+	inner := outerWidth - 6
+	if inner < 20 {
+		return 20
+	}
+	return inner
+}
+
+// splitWidths divides contentWidth into left list pane + 2-col gap + right inspector pane.
+func (m *Model) splitWidths() (leftW, rightW int) {
+	total := m.contentWidth()
+	gap := 2
+	usable := total - gap
+	rightW = usable * 38 / 100
+	if rightW < 34 {
+		rightW = 34
+	}
+	if rightW > 48 {
+		rightW = 48
+	}
+	leftW = usable - rightW
+	return leftW, rightW
+}
+
+func (m *Model) syncInputWidths() {
+	cw := m.contentWidth()
+	formInW := min(58, max(24, cw-30))
+	m.presetFilter.Width = min(56, max(20, cw-28))
+	if m.isWide() {
+		leftW, _ := m.splitWidths()
+		m.presetFilter.Width = min(48, max(18, panelInnerWidth(leftW)-16))
+	}
+	m.form.nameInput.Width = formInW
+	m.form.baseURLInput.Width = formInW
+	m.form.apiKeyInput.Width = formInW
+	m.modelPicker.search.Width = min(56, max(20, cw-30))
+	m.modelPicker.customInput.Width = min(56, max(20, cw-26))
+	m.headers.nameInput.Width = min(52, max(20, cw-28))
+	m.headers.valueInput.Width = min(52, max(20, cw-28))
+	m.mcpForm.nameInput.Width = formInW
+	m.mcpForm.targetInput.Width = formInW
+	m.mcpForm.argsInput.Width = formInW
+	m.mcpForm.secretInput.Width = formInW
+	m.mcpForm.scopesInput.Width = formInW
 }
 
 func (m *Model) reloadConfigs() {
@@ -313,20 +394,98 @@ func (m *Model) renderNotice() string {
 	if m.notice.kind == noticeNone || m.notice.text == "" {
 		return ""
 	}
+	cw := m.contentWidth()
+	var banner lipgloss.Style
+	var icon string
 	switch m.notice.kind {
 	case noticeErr:
-		return m.styles.errBanner.Render(m.notice.text) + "\n\n"
+		banner = m.styles.errBanner
+		icon = "✕ "
 	case noticeOK:
-		return m.styles.okBanner.Render(m.notice.text) + "\n\n"
+		banner = m.styles.okBanner
+		icon = "✓ "
 	default:
-		return m.styles.infoBanner.Render(m.notice.text) + "\n\n"
+		banner = m.styles.infoBanner
+		icon = "ℹ "
 	}
+	return banner.Width(cw).Render(icon+m.notice.text) + "\n\n"
 }
 
-func (m *Model) renderHeader(subtitle string) string {
-	title := m.styles.header.Render("Codjent · Provider Manager")
-	meta := m.styles.subtitle.Render(subtitle)
-	return title + "\n" + meta + "\n\n"
+func (m *Model) catalogStatusLabel() string {
+	if m.refreshing {
+		return m.spinner.View() + " refreshing catalog…"
+	}
+	label := fmt.Sprintf("catalog: %s", m.presetSource)
+	if m.presetCatalog.GeneratedAt != "" {
+		label += " · " + shortDate(m.presetCatalog.GeneratedAt)
+	}
+	return label
+}
+
+// renderTopNavBar renders the primary app bar with brand pill, Providers / MCP
+// tabs, and right-aligned status metadata.
+func (m *Model) renderTopNavBar(activeTab viewMode, rightPill string) string {
+	cw := m.contentWidth()
+	brand := m.styles.brandBadge.Render("◆ CODJENT")
+
+	provLabel := fmt.Sprintf("Providers (%d)", len(m.configs))
+	var tabs string
+	if m.mcpStore != nil {
+		mcpLabel := fmt.Sprintf("MCP Servers (%d)", len(m.mcpRows))
+		if activeTab == viewMCPList {
+			tabs = m.styles.tabIdle.Render(provLabel) + " " + m.styles.tabActive.Render(mcpLabel)
+		} else {
+			tabs = m.styles.tabActive.Render(provLabel) + " " + m.styles.tabIdle.Render(mcpLabel)
+		}
+	} else {
+		tabs = m.styles.tabActive.Render(provLabel)
+	}
+
+	left := brand + "  " + tabs
+	right := ""
+	if rightPill != "" {
+		right = m.styles.metaPill.Render(rightPill)
+	}
+
+	var bar string
+	gap := cw - lipgloss.Width(left) - lipgloss.Width(right)
+	if right != "" && gap >= 2 {
+		bar = left + strings.Repeat(" ", gap) + right
+	} else {
+		bar = left
+	}
+	return bar + "\n" + m.styles.renderRule(cw) + "\n\n"
+}
+
+// renderBreadcrumbHeader renders the unified app bar with a breadcrumb trail
+// for sub-screens (preset picker, forms, model picker, headers editor).
+func (m *Model) renderBreadcrumbHeader(crumbs []string, rightPill string) string {
+	cw := m.contentWidth()
+	brand := m.styles.brandBadge.Render("◆ CODJENT")
+
+	sep := m.styles.subtle.Render(" › ")
+	parts := make([]string, len(crumbs))
+	for i, c := range crumbs {
+		if i == len(crumbs)-1 {
+			parts[i] = m.styles.crumbCur.Render(c)
+		} else {
+			parts[i] = m.styles.crumb.Render(c)
+		}
+	}
+	left := brand + "  " + strings.Join(parts, sep)
+	right := ""
+	if rightPill != "" {
+		right = m.styles.metaPill.Render(rightPill)
+	}
+
+	var bar string
+	gap := cw - lipgloss.Width(left) - lipgloss.Width(right)
+	if right != "" && gap >= 2 {
+		bar = left + strings.Repeat(" ", gap) + right
+	} else {
+		bar = left
+	}
+	return bar + "\n" + m.styles.renderRule(cw) + "\n\n"
 }
 
 func (m *Model) triggerCatalogRefresh() tea.Cmd {
@@ -493,6 +652,7 @@ func (m *Model) clampAllOffsets() {
 	m.presetOffset = clampOffset(m.presetCursor, m.presetOffset, len(choices), m.presetPageSize())
 	filteredModels := m.filteredModelOptions()
 	m.modelPicker.offset = clampOffset(m.modelPicker.cursor, m.modelPicker.offset, len(filteredModels), m.modelPageSize())
+	m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.dashboardPageSize())
 }
 
 func clampOffset(cursor, offset, total, pageSize int) int {

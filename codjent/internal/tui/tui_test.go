@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/ijaidev/gojent/codjent/internal/app"
 	"github.com/ijaidev/gojent/codjent/internal/provider"
 	"github.com/ijaidev/gojent/codjent/internal/provider/catalog"
@@ -1031,5 +1032,136 @@ func TestModelPickerSelectAndClearAll(t *testing.T) {
 	pressSpecial(model, tea.KeyCtrlT)
 	if len(model.form.models) != matching {
 		t.Fatalf("selected after filtered Ctrl+T = %d, want %d", len(model.form.models), matching)
+	}
+}
+
+func assertViewFitsWidth(t *testing.T, label, view string, maxWidth int) {
+	t.Helper()
+	for i, line := range strings.Split(view, "\n") {
+		if w := lipgloss.Width(line); w > maxWidth {
+			t.Fatalf("%s line %d exceeds terminal width %d (got %d):\n%s", label, i+1, maxWidth, w, line)
+		}
+	}
+}
+
+func TestResponsiveLayoutFitsTerminalWidth(t *testing.T) {
+	model, cat, _ := newTestModel(t, nil, nil)
+
+	// Empty dashboard at narrow and wide widths.
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 120, Height: 34}} {
+		_, _ = model.Update(size)
+		assertViewFitsWidth(t, "empty-dashboard", model.View(), size.Width)
+	}
+
+	// Populate multiple providers with long names/URLs/headers.
+	_, err := cat.Create(context.Background(), provider.ConfigInput{
+		Name:         "OpenRouter Production Gateway",
+		Format:       provider.FormatOpenAICompletion,
+		BaseURL:      "https://openrouter.ai/api/v1/custom/long/gateway/path",
+		APIKey:       "sk-secret-layout-check",
+		DefaultModel: "anthropic/claude-sonnet-4-5-20250929",
+		Models: []provider.ModelInfo{
+			{ID: "anthropic/claude-sonnet-4-5-20250929", Name: "Claude Sonnet 4.5", ReasoningLevels: []string{"low", "high"}},
+			{ID: "openai/gpt-5-pro-preview", Name: "GPT-5 Pro"},
+		},
+		Headers: []provider.Header{
+			{Name: "Authorization", Value: "Bearer secret-header-val", Secret: true},
+			{Name: "X-Session-Id", Value: "{{session.id}}", Dynamic: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	model.reloadConfigs()
+
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 120, Height: 34}} {
+		_, _ = model.Update(size)
+		assertViewFitsWidth(t, "populated-dashboard", model.View(), size.Width)
+		if strings.Contains(model.View(), "sk-secret-layout-check") || strings.Contains(model.View(), "secret-header-val") {
+			t.Fatalf("inspector leaked secret at width %d", size.Width)
+		}
+
+		// Delete modal
+		pressRunes(model, "d")
+		assertViewFitsWidth(t, "delete-modal", model.View(), size.Width)
+		pressSpecial(model, tea.KeyEsc)
+
+		// Preset picker
+		pressRunes(model, "a")
+		assertViewFitsWidth(t, "preset-picker", model.View(), size.Width)
+		pressSpecial(model, tea.KeyEsc)
+
+		// Edit form -> model picker -> headers
+		pressSpecial(model, tea.KeyEnter)
+		assertViewFitsWidth(t, "provider-form", model.View(), size.Width)
+		for range 6 {
+			if model.form.focus == fieldModels {
+				break
+			}
+			pressSpecial(model, tea.KeyTab)
+		}
+		pressSpecial(model, tea.KeyEnter)
+		assertViewFitsWidth(t, "model-picker", model.View(), size.Width)
+		pressSpecial(model, tea.KeyEsc)
+
+		pressSpecial(model, tea.KeyTab) // -> Headers
+		pressSpecial(model, tea.KeyEnter)
+		assertViewFitsWidth(t, "headers-editor", model.View(), size.Width)
+		pressSpecial(model, tea.KeyEsc)
+		pressSpecial(model, tea.KeyEsc)
+	}
+}
+
+func TestDashboardTabAndPageNavigation(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "codjent.db")
+	store, err := sqlite.New(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("sqlite.New: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	cat, err := catalog.New(ctx, store)
+	if err != nil {
+		t.Fatalf("catalog.New: %v", err)
+	}
+	for i := range 10 {
+		_, err := cat.Create(ctx, provider.ConfigInput{
+			Name:   "Provider " + string(rune('A'+i)),
+			Format: provider.FormatOpenAICompletion,
+			Models: []provider.ModelInfo{{ID: "m1", Name: "m1"}},
+		})
+		if err != nil {
+			t.Fatalf("Create %d: %v", i, err)
+		}
+	}
+
+	model, err := NewModel(ctx, Options{
+		Catalog:  cat,
+		Presets:  presets.NewManager(filepath.Join(t.TempDir(), "preset-catalog.json")),
+		MCPStore: store,
+	})
+	if err != nil {
+		t.Fatalf("NewModel: %v", err)
+	}
+
+	// Tab toggles between Providers and MCP Servers views.
+	pressSpecial(model, tea.KeyTab)
+	if model.mode != viewMCPList {
+		t.Fatalf("mode after Tab = %v, want viewMCPList", model.mode)
+	}
+	pressSpecial(model, tea.KeyTab)
+	if model.mode != viewDashboard {
+		t.Fatalf("mode after second Tab = %v, want viewDashboard", model.mode)
+	}
+
+	// Page navigation moves cleanly to end and back to start.
+	pressRunes(model, "G")
+	if model.cursor != 9 {
+		t.Fatalf("cursor after G = %d, want 9", model.cursor)
+	}
+	pressRunes(model, "g")
+	if model.cursor != 0 {
+		t.Fatalf("cursor after g = %d, want 0", model.cursor)
 	}
 }

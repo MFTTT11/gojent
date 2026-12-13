@@ -22,11 +22,13 @@ type headerEditorState struct {
 
 func (m *Model) openHeadersEditor() {
 	nameIn := textinput.New()
+	nameIn.Prompt = ""
 	nameIn.Placeholder = "e.g. X-Title or X-Session-Id"
 	nameIn.CharLimit = 0
 	nameIn.Width = 44
 
 	valIn := textinput.New()
+	valIn.Prompt = ""
 	valIn.Placeholder = "value or {{session.id}} / {{session.resource_id}}"
 	valIn.CharLimit = 0
 	valIn.Width = 44
@@ -210,15 +212,7 @@ func (m *Model) viewHeaders() string {
 	if m.headers.adding {
 		modalW := min(cw, 82)
 		mInner := panelInnerWidth(modalW)
-		fieldW := max(20, mInner-17)
-		inW := max(18, fieldW-4)
-
-		nameView := m.headers.nameInput
-		nameView.Prompt = ""
-		nameView.Width = inW
-		valView := m.headers.valueInput
-		valView.Prompt = ""
-		valView.Width = inW
+		fieldW, _ := formFieldAndInputWidth(modalW)
 
 		label := func(idx int, text string) string {
 			if m.headers.addFocus == idx {
@@ -247,20 +241,29 @@ func (m *Model) viewHeaders() string {
 			modeText = m.styles.pillOK.Render("[x] dynamic template")
 		}
 
+		rowSep := "\n\n"
+		if m.isCompact() {
+			rowSep = "\n"
+		}
+
 		var content strings.Builder
 		content.WriteString(m.styles.renderSectionBar("Add HTTP Header", "templates: {{session.id}}, {{session.resource_id}}", mInner) + "\n")
-		content.WriteString(m.styles.renderRule(mInner) + "\n\n")
-		content.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(0, "Name"), box(0).Render(nameView.View())) + "\n\n")
-		content.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(1, "Secret"), box(1).Render(secretText)) + "\n\n")
-		content.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(2, "Dynamic"), box(2).Render(modeText)) + "\n\n")
-		content.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(3, "Value"), box(3).Render(valView.View())) + "\n\n")
+		content.WriteString(m.styles.renderRule(mInner) + rowSep)
+		content.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(0, "Name"), box(0).Render(m.headers.nameInput.View())) + rowSep)
+		content.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(1, "Secret"), box(1).Render(secretText)) + rowSep)
+		content.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(2, "Dynamic"), box(2).Render(modeText)) + rowSep)
+		content.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(3, "Value"), box(3).Render(m.headers.valueInput.View())) + rowSep)
 		content.WriteString(m.styles.renderKeyBar(mInner, []keyHint{
 			{key: "Tab", label: "move"},
 			{key: "Space", label: "toggle option"},
 			{key: "Enter", label: "next / add"},
 			{key: "Esc", label: "cancel"},
 		}))
-		b.WriteString(m.styles.panelFocus.Width(modalW - 2).Render(content.String()))
+		panelSt := m.styles.panelFocus
+		if m.isCompact() {
+			panelSt = panelSt.Padding(0, 2)
+		}
+		b.WriteString(panelSt.Width(modalW - 2).Render(content.String()))
 		return b.String()
 	}
 
@@ -314,8 +317,8 @@ func (m *Model) viewHeaders() string {
 		}
 	}
 
-	b.WriteString(m.styles.panel.Width(cw - 2).Render(strings.TrimRight(content.String(), "\n")))
-	b.WriteString("\n\n")
+	b.WriteString(m.panelStyle().Width(cw - 2).Render(strings.TrimRight(content.String(), "\n")))
+	b.WriteString(m.footerGap())
 	b.WriteString(m.styles.renderKeyBar(cw, []keyHint{
 		{key: "↑/↓", label: "navigate"},
 		{key: "a", label: "add header"},

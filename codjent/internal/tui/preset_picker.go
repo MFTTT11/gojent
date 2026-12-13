@@ -109,10 +109,24 @@ func (m *Model) updatePresetPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m *Model) presetKeyBar(cw int) string {
+	return m.styles.renderKeyBar(cw, []keyHint{
+		{key: "type", label: "filter"},
+		{key: "↑/↓", label: "move"},
+		{key: "Enter", label: "select"},
+		{key: "Ctrl+R", label: "refresh catalog"},
+		{key: "Esc", label: "back"},
+	})
+}
+
 func (m *Model) presetPageSize() int {
-	chrome := 16
+	cw := m.contentWidth()
+	keyRows := lipgloss.Height(m.presetKeyBar(cw))
+	// Non-row chrome: root pad + breadcrumb + notice + panel chrome +
+	// section/search/blank/table-header (4) + scrollbar (2) + footer gap + key bar.
+	chrome := 2 + 3 + m.noticeRows() + 4 + 4 + 2 + 1 + keyRows
 	if m.isCompact() {
-		chrome = 14
+		chrome = 0 + 2 + m.noticeRows() + 2 + 4 + 2 + 0 + keyRows
 	}
 	return m.listPageSize(chrome, 16)
 }
@@ -140,17 +154,11 @@ func (m *Model) viewPresetPicker() string {
 		}
 		b.WriteString(m.styles.joinSplitPanels(leftBody, leftW, rightBody, rightW))
 	} else {
-		b.WriteString(m.styles.panel.Width(cw - 2).Render(m.renderPresetListBody(cw, choices)))
+		b.WriteString(m.panelStyle().Width(cw - 2).Render(m.renderPresetListBody(cw, choices)))
 	}
 
-	b.WriteString("\n\n")
-	b.WriteString(m.styles.renderKeyBar(cw, []keyHint{
-		{key: "type", label: "filter"},
-		{key: "↑/↓", label: "move"},
-		{key: "Enter", label: "select"},
-		{key: "Ctrl+R", label: "refresh catalog"},
-		{key: "Esc", label: "back"},
-	}))
+	b.WriteString(m.footerGap())
+	b.WriteString(m.presetKeyBar(cw))
 	return b.String()
 }
 
@@ -160,10 +168,7 @@ func (m *Model) renderPresetListBody(outerW int, choices []presetChoice) string 
 
 	countLabel := fmt.Sprintf("%d options", len(choices))
 	content.WriteString(m.styles.renderSectionBar("Choose Provider Preset", countLabel, innerW) + "\n")
-	searchView := m.presetFilter
-	searchView.Prompt = ""
-	searchView.Width = max(16, innerW-8)
-	searchLine := m.styles.inputBoxFocus.Width(innerW).Render(m.styles.accent.Render("⌕ ") + searchView.View())
+	searchLine := m.styles.inputBoxFocus.Width(innerW).Render(m.styles.accent.Render("⌕ ") + m.presetFilter.View())
 	content.WriteString(searchLine + "\n\n")
 
 	pageSize := m.presetPageSize()

@@ -133,7 +133,7 @@ func (m *Model) viewDashboard() string {
 
 	if len(m.configs) == 0 {
 		b.WriteString(m.viewEmptyDashboard(cw))
-		b.WriteString("\n\n")
+		b.WriteString(m.footerGap())
 		hints := []keyHint{
 			{key: "a", label: "add preset"},
 			{key: "c", label: "custom provider"},
@@ -153,12 +153,17 @@ func (m *Model) viewDashboard() string {
 		rightBody := m.renderProviderInspectorBody(rightW, m.configs[m.cursor])
 		b.WriteString(m.styles.joinSplitPanels(leftBody, leftW, rightBody, rightW))
 	} else {
-		b.WriteString(m.styles.panel.Width(cw - 2).Render(m.renderProviderListBody(cw)))
+		b.WriteString(m.panelStyle().Width(cw - 2).Render(m.renderProviderListBody(cw)))
 		b.WriteString("\n")
 		b.WriteString(m.renderCompactProviderStrip(cw, m.configs[m.cursor]))
 	}
 
-	b.WriteString("\n\n")
+	b.WriteString(m.footerGap())
+	b.WriteString(m.dashboardKeyBar(cw))
+	return b.String()
+}
+
+func (m *Model) dashboardKeyBar(cw int) string {
 	hints := []keyHint{
 		{key: "↑/↓", label: "nav"},
 		{key: "a", label: "preset"},
@@ -173,8 +178,7 @@ func (m *Model) viewDashboard() string {
 		hints = append(hints, keyHint{key: "Tab/M", label: "mcp"})
 	}
 	hints = append(hints, keyHint{key: "q", label: "quit"})
-	b.WriteString(m.styles.renderKeyBar(cw, hints))
-	return b.String()
+	return m.styles.renderKeyBar(cw, hints)
 }
 
 func (m *Model) viewEmptyDashboard(cw int) string {
@@ -196,7 +200,7 @@ func (m *Model) viewEmptyDashboard(cw int) string {
 		m.styles.keyCap.Render("c") + " " + m.styles.strong.Render("Add Custom Endpoint")
 	card.WriteString(actions)
 
-	return m.styles.panel.Width(cw - 2).Render(card.String())
+	return m.panelStyle().Width(cw - 2).Render(card.String())
 }
 
 func (m *Model) viewDeleteProviderModal(cw int) string {
@@ -436,9 +440,17 @@ func (m *Model) renderCompactProviderStrip(cw int, cfg provider.Config) string {
 }
 
 func (m *Model) dashboardPageSize() int {
-	chrome := 14
+	cw := m.contentWidth()
+	keyRows := lipgloss.Height(m.dashboardKeyBar(cw))
+	// Non-row vertical chrome: root pad + top bar + notice + panel chrome +
+	// section/rule/header (3) + scrollbar (2) + compact strip (1 if narrow) +
+	// footer gap + wrapped key bar.
+	chrome := 2 + 3 + m.noticeRows() + 4 + 3 + 2 + 1 + keyRows
 	if m.isCompact() {
-		chrome = 12
+		chrome = 0 + 2 + m.noticeRows() + 2 + 3 + 2 + 0 + keyRows
+	}
+	if !m.isWide() {
+		chrome++ // compact selected-provider strip
 	}
 	return m.listPageSize(chrome, 16)
 }

@@ -109,7 +109,7 @@ func (m *Model) reloadMCPServers() {
 		if m.mcpCursor >= len(m.mcpRows) {
 			m.mcpCursor = len(m.mcpRows) - 1
 		}
-		m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.dashboardPageSize())
+		m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.mcpPageSize())
 	}
 }
 
@@ -149,12 +149,12 @@ func (m *Model) updateMCPList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "up", "k":
 		if m.mcpCursor > 0 {
 			m.mcpCursor--
-			m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.dashboardPageSize())
+			m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.mcpPageSize())
 		}
 	case "down", "j":
 		if m.mcpCursor < len(m.mcpRows)-1 {
 			m.mcpCursor++
-			m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.dashboardPageSize())
+			m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.mcpPageSize())
 		}
 	case "a":
 		m.openNewMCPForm()
@@ -313,8 +313,8 @@ func (m *Model) viewMCPList() string {
 		card.WriteString(m.styles.strong.Render("No MCP servers configured yet") + "\n")
 		card.WriteString(m.styles.muted.Render(truncatePlain("Add user-level stdio or HTTP MCP servers in SQLite, or place a .mcp.json in your workspace.", innerW)) + "\n\n")
 		card.WriteString(m.styles.keyCap.Render("a") + " " + m.styles.strong.Render("Add MCP Server") + "    " + m.styles.keyCap.Render("Tab/Esc") + " " + m.styles.muted.Render("Back to Providers"))
-		b.WriteString(m.styles.panel.Width(cw - 2).Render(card.String()))
-		b.WriteString("\n\n")
+		b.WriteString(m.panelStyle().Width(cw - 2).Render(card.String()))
+		b.WriteString(m.footerGap())
 		b.WriteString(m.styles.renderKeyBar(cw, []keyHint{
 			{key: "a", label: "add server"},
 			{key: "Tab/Esc", label: "providers"},
@@ -329,14 +329,19 @@ func (m *Model) viewMCPList() string {
 		rightBody := m.renderMCPInspectorBody(rightW, m.mcpRows[m.mcpCursor])
 		b.WriteString(m.styles.joinSplitPanels(leftBody, leftW, rightBody, rightW))
 	} else {
-		b.WriteString(m.styles.panel.Width(cw - 2).Render(m.renderMCPListBody(cw)))
+		b.WriteString(m.panelStyle().Width(cw - 2).Render(m.renderMCPListBody(cw)))
 		b.WriteString("\n")
 		b.WriteString(m.renderCompactMCPStrip(cw, m.mcpRows[m.mcpCursor]))
 	}
 
-	b.WriteString("\n\n")
-	b.WriteString(m.styles.renderKeyBar(cw, []keyHint{
-		{key: "↑/↓", label: "navigate"},
+	b.WriteString(m.footerGap())
+	b.WriteString(m.mcpKeyBar(cw))
+	return b.String()
+}
+
+func (m *Model) mcpKeyBar(cw int) string {
+	return m.styles.renderKeyBar(cw, []keyHint{
+		{key: "↑/↓", label: "nav"},
 		{key: "a", label: "add"},
 		{key: "Enter", label: "edit"},
 		{key: "t", label: "enable/trust"},
@@ -344,8 +349,20 @@ func (m *Model) viewMCPList() string {
 		{key: "d", label: "delete"},
 		{key: "Tab/Esc", label: "providers"},
 		{key: "q", label: "quit"},
-	}))
-	return b.String()
+	})
+}
+
+func (m *Model) mcpPageSize() int {
+	cw := m.contentWidth()
+	keyRows := lipgloss.Height(m.mcpKeyBar(cw))
+	chrome := 2 + 3 + m.noticeRows() + 4 + 3 + 2 + 1 + keyRows
+	if m.isCompact() {
+		chrome = 0 + 2 + m.noticeRows() + 2 + 3 + 2 + 0 + keyRows
+	}
+	if !m.isWide() {
+		chrome++ // compact selected-server strip
+	}
+	return m.listPageSize(chrome, 16)
 }
 
 func (m *Model) renderMCPListBody(outerW int) string {
@@ -379,7 +396,7 @@ func (m *Model) renderMCPListBody(outerW int) string {
 		padRightPlain("ENDPOINT / COMMAND", targetW)
 	list.WriteString(m.styles.tableHeader.Render(truncatePlain(hdr, innerW)) + "\n")
 
-	pageSize := m.dashboardPageSize()
+	pageSize := m.mcpPageSize()
 	m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), pageSize)
 	end := min(len(m.mcpRows), m.mcpOffset+pageSize)
 	for i := m.mcpOffset; i < end; i++ {
@@ -549,25 +566,30 @@ func (m *Model) renderMCPInspectorBody(outerW int, row mcpRow) string {
 
 func newMCPFormInputs() (nameIn, targetIn, argsIn, secretIn, scopesIn textinput.Model) {
 	nameIn = textinput.New()
+	nameIn.Prompt = ""
 	nameIn.Placeholder = "e.g. github, postgres, docs"
 	nameIn.CharLimit = 80
 	nameIn.Width = 52
 
 	targetIn = textinput.New()
+	targetIn.Prompt = ""
 	targetIn.Placeholder = "command or https://..."
 	targetIn.Width = 52
 
 	argsIn = textinput.New()
+	argsIn.Prompt = ""
 	argsIn.Placeholder = "space-separated args (stdio) or OAuth client ID (http)"
 	argsIn.Width = 52
 
 	secretIn = textinput.New()
+	secretIn.Prompt = ""
 	secretIn.Placeholder = "write-only KEY=VALUE (stdio) or Header:Value (http)"
 	secretIn.EchoMode = textinput.EchoPassword
 	secretIn.EchoCharacter = '•'
 	secretIn.Width = 52
 
 	scopesIn = textinput.New()
+	scopesIn.Prompt = ""
 	scopesIn.Placeholder = "optional OAuth scopes (space/comma separated)"
 	scopesIn.Width = 52
 	return nameIn, targetIn, argsIn, secretIn, scopesIn
@@ -835,8 +857,7 @@ func (m *Model) viewMCPForm() string {
 	cw := m.contentWidth()
 	cardW := min(cw, 96)
 	innerW := panelInnerWidth(cardW)
-	fieldW := max(20, innerW-17)
-	inW := max(18, fieldW-4)
+	fieldW, _ := formFieldAndInputWidth(cardW)
 
 	crumb := "Add MCP Server"
 	if m.mcpForm.editingName != "" {
@@ -844,22 +865,6 @@ func (m *Model) viewMCPForm() string {
 	}
 	b.WriteString(m.renderBreadcrumbHeader([]string{"MCP Servers", crumb}, "write-only secrets"))
 	b.WriteString(m.renderNotice())
-
-	nameView := m.mcpForm.nameInput
-	nameView.Prompt = ""
-	nameView.Width = inW
-	targetView := m.mcpForm.targetInput
-	targetView.Prompt = ""
-	targetView.Width = inW
-	argsView := m.mcpForm.argsInput
-	argsView.Prompt = ""
-	argsView.Width = inW
-	secretView := m.mcpForm.secretInput
-	secretView.Prompt = ""
-	secretView.Width = inW
-	scopesView := m.mcpForm.scopesInput
-	scopesView.Prompt = ""
-	scopesView.Width = inW
 
 	label := func(field mcpFormField, text string) string {
 		if m.mcpForm.focus == field {
@@ -883,26 +888,31 @@ func (m *Model) viewMCPForm() string {
 	}
 	transportVal := httpPill + " " + stdioPill + "  " + m.styles.subtle.Render("←/→ or Space to switch")
 
-	var form strings.Builder
-	form.WriteString(m.styles.renderSectionBar("Server Configuration", "secrets are write-only and never displayed", innerW) + "\n")
-	form.WriteString(m.styles.renderRule(innerW) + "\n\n")
-
-	form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldName, "Name"), box(mcpFieldName).Render(nameView.View())) + "\n\n")
-	form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldTransport, "Transport"), box(mcpFieldTransport).Render(transportVal)) + "\n\n")
-
-	if m.mcpForm.transport == mcpcfg.TransportHTTP {
-		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldTarget, "URL"), box(mcpFieldTarget).Render(targetView.View())) + "\n\n")
-		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldArgs, "OAuth Client"), box(mcpFieldArgs).Render(argsView.View())) + "\n\n")
-		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldSecret, "Add Header"), box(mcpFieldSecret).Render(secretView.View())) + "\n\n")
-		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldScopes, "OAuth Scopes"), box(mcpFieldScopes).Render(scopesView.View())))
-	} else {
-		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldTarget, "Command"), box(mcpFieldTarget).Render(targetView.View())) + "\n\n")
-		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldArgs, "Args"), box(mcpFieldArgs).Render(argsView.View())) + "\n\n")
-		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldSecret, "Add Env"), box(mcpFieldSecret).Render(secretView.View())))
+	rowSep := "\n\n"
+	if m.isCompact() {
+		rowSep = "\n"
 	}
 
-	b.WriteString(m.styles.panel.Width(cardW - 2).Render(form.String()))
-	b.WriteString("\n\n")
+	var form strings.Builder
+	form.WriteString(m.styles.renderSectionBar("Server Configuration", "secrets are write-only and never displayed", innerW) + "\n")
+	form.WriteString(m.styles.renderRule(innerW) + rowSep)
+
+	form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldName, "Name"), box(mcpFieldName).Render(m.mcpForm.nameInput.View())) + rowSep)
+	form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldTransport, "Transport"), box(mcpFieldTransport).Render(transportVal)) + rowSep)
+
+	if m.mcpForm.transport == mcpcfg.TransportHTTP {
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldTarget, "URL"), box(mcpFieldTarget).Render(m.mcpForm.targetInput.View())) + rowSep)
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldArgs, "OAuth Client"), box(mcpFieldArgs).Render(m.mcpForm.argsInput.View())) + rowSep)
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldSecret, "Add Header"), box(mcpFieldSecret).Render(m.mcpForm.secretInput.View())) + rowSep)
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldScopes, "OAuth Scopes"), box(mcpFieldScopes).Render(m.mcpForm.scopesInput.View())))
+	} else {
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldTarget, "Command"), box(mcpFieldTarget).Render(m.mcpForm.targetInput.View())) + rowSep)
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldArgs, "Args"), box(mcpFieldArgs).Render(m.mcpForm.argsInput.View())) + rowSep)
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldSecret, "Add Env"), box(mcpFieldSecret).Render(m.mcpForm.secretInput.View())))
+	}
+
+	b.WriteString(m.panelStyle().Width(cardW - 2).Render(form.String()))
+	b.WriteString(m.footerGap())
 	b.WriteString(m.styles.renderKeyBar(cw, []keyHint{
 		{key: "Tab/↑/↓", label: "move"},
 		{key: "←/→", label: "transport"},

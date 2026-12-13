@@ -44,12 +44,14 @@ func (m *Model) invalidateDiscovery() {
 
 func (m *Model) openModelPicker() {
 	search := textinput.New()
+	search.Prompt = ""
 	search.Placeholder = "Search models by ID or name..."
 	search.CharLimit = 120
 	search.Width = 52
 	search.Focus()
 
 	customIn := textinput.New()
+	customIn.Prompt = ""
 	customIn.Placeholder = "Enter custom model ID (e.g. my-org/my-model)"
 	customIn.CharLimit = 160
 	customIn.Width = 52
@@ -384,14 +386,35 @@ func (m *Model) updateModelPicker(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+func (m *Model) modelPickerKeyBar(cw int) string {
+	hints := []keyHint{
+		{key: "type", label: "search"},
+		{key: "↑/↓", label: "move"},
+		{key: "Space", label: "toggle"},
+		{key: "Enter", label: "set default ★"},
+		{key: "Ctrl+T", label: "all/none"},
+		{key: "Ctrl+A", label: "custom ID"},
+		{key: "Ctrl+F", label: "probe /models"},
+	}
+	if m.form.preset != nil {
+		hints = append(hints, keyHint{key: "Ctrl+R", label: "defaults"})
+	}
+	hints = append(hints, keyHint{key: "Esc", label: "done"})
+	return m.styles.renderKeyBar(cw, hints)
+}
+
 func (m *Model) modelPageSize() int {
-	chrome := 18
+	cw := m.contentWidth()
+	keyRows := lipgloss.Height(m.modelPickerKeyBar(cw))
+	// Non-row vertical chrome: root pad + breadcrumb + notice + panel chrome +
+	// section/search/blank/table-header (4) + scrollbar (2) + footer gap + key bar.
+	chrome := 2 + 3 + m.noticeRows() + 4 + 4 + 2 + 1 + keyRows
 	if m.isCompact() {
-		chrome = 15
+		chrome = 0 + 2 + m.noticeRows() + 2 + 4 + 2 + 0 + keyRows
 	}
 	size := m.height - chrome
-	if size < 6 {
-		return 6
+	if size < 3 {
+		return 3
 	}
 	if size > 16 {
 		return 16
@@ -415,14 +438,11 @@ func (m *Model) viewModelPicker() string {
 	if m.modelPicker.addingCustom {
 		modalW := min(cw, 74)
 		mInner := panelInnerWidth(modalW)
-		inView := m.modelPicker.customInput
-		inView.Prompt = ""
-		inView.Width = max(20, mInner-6)
 
 		var content strings.Builder
 		content.WriteString(m.styles.section.Render("Add Custom Model ID") + "\n")
 		content.WriteString(m.styles.muted.Render("Enter any exact model identifier accepted by this provider endpoint.") + "\n\n")
-		content.WriteString(m.styles.inputBoxFocus.Width(mInner).Render(inView.View()) + "\n\n")
+		content.WriteString(m.styles.inputBoxFocus.Width(mInner).Render(m.modelPicker.customInput.View()) + "\n\n")
 		content.WriteString(m.styles.renderKeyBar(mInner, []keyHint{
 			{key: "Enter", label: "add & select"},
 			{key: "Esc", label: "cancel"},
@@ -437,10 +457,7 @@ func (m *Model) viewModelPicker() string {
 	countLabel := fmt.Sprintf("%d selected · %d matching / %d total", len(m.form.models), len(filtered), len(m.modelPicker.options))
 	content.WriteString(m.styles.renderSectionBar("Model Catalog", countLabel, innerW) + "\n")
 
-	searchView := m.modelPicker.search
-	searchView.Prompt = ""
-	searchView.Width = max(20, innerW-10)
-	content.WriteString(m.styles.inputBoxFocus.Width(innerW).Render(m.styles.accent.Render("⌕ ")+searchView.View()) + "\n\n")
+	content.WriteString(m.styles.inputBoxFocus.Width(innerW).Render(m.styles.accent.Render("⌕ ")+m.modelPicker.search.View()) + "\n\n")
 
 	pageSize := m.modelPageSize()
 	if len(filtered) == 0 {
@@ -553,22 +570,9 @@ func (m *Model) viewModelPicker() string {
 		}
 	}
 
-	b.WriteString(m.styles.panel.Width(cw - 2).Render(strings.TrimRight(content.String(), "\n")))
-	b.WriteString("\n\n")
-	hints := []keyHint{
-		{key: "type", label: "search"},
-		{key: "↑/↓", label: "move"},
-		{key: "Space", label: "toggle"},
-		{key: "Enter", label: "set default ★"},
-		{key: "Ctrl+T", label: "all/none"},
-		{key: "Ctrl+A", label: "custom ID"},
-		{key: "Ctrl+F", label: "probe /models"},
-	}
-	if m.form.preset != nil {
-		hints = append(hints, keyHint{key: "Ctrl+R", label: "defaults"})
-	}
-	hints = append(hints, keyHint{key: "Esc", label: "done"})
-	b.WriteString(m.styles.renderKeyBar(cw, hints))
+	b.WriteString(m.panelStyle().Width(cw - 2).Render(strings.TrimRight(content.String(), "\n")))
+	b.WriteString(m.footerGap())
+	b.WriteString(m.modelPickerKeyBar(cw))
 	return b.String()
 }
 

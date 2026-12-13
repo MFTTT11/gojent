@@ -49,16 +49,19 @@ type formState struct {
 
 func newFormInputs() (nameInput, baseURLInput, apiKeyInput textinput.Model) {
 	nameInput = textinput.New()
+	nameInput.Prompt = ""
 	nameInput.Placeholder = "e.g. OpenRouter, OpenAI, Ollama Local"
 	nameInput.CharLimit = 80
 	nameInput.Width = 52
 
 	baseURLInput = textinput.New()
+	baseURLInput.Prompt = ""
 	baseURLInput.Placeholder = "https://api.openai.com/v1"
 	baseURLInput.CharLimit = 0
 	baseURLInput.Width = 52
 
 	apiKeyInput = textinput.New()
+	apiKeyInput.Prompt = ""
 	apiKeyInput.Placeholder = "paste API key (write-only, masked)"
 	apiKeyInput.EchoMode = textinput.EchoPassword
 	apiKeyInput.EchoCharacter = '•'
@@ -424,21 +427,16 @@ func (m *Model) viewProviderForm() string {
 	b.WriteString(m.renderNotice())
 
 	if m.isWide() {
-		leftW, rightW := m.splitWidths()
-		formW := leftW + 4
-		sideW := cw - 2 - formW
-		if sideW < 30 {
-			formW, sideW = leftW, rightW
-		}
+		formW, sideW := m.providerFormWidths()
 		b.WriteString(m.styles.joinSplitPanels(
 			m.renderProviderFormBody(formW), formW,
 			m.renderProviderFormSummaryBody(sideW), sideW,
 		))
 	} else {
-		b.WriteString(m.styles.panel.Width(cw - 2).Render(m.renderProviderFormBody(cw)))
+		b.WriteString(m.panelStyle().Width(cw - 2).Render(m.renderProviderFormBody(cw)))
 	}
 
-	b.WriteString("\n\n")
+	b.WriteString(m.footerGap())
 	hints := []keyHint{
 		{key: "Tab/↑/↓", label: "move"},
 		{key: "←/→", label: "format"},
@@ -458,18 +456,7 @@ func (m *Model) viewProviderForm() string {
 
 func (m *Model) renderProviderFormBody(outerW int) string {
 	innerW := panelInnerWidth(outerW)
-	fieldW := max(20, innerW-17)
-
-	inW := max(18, fieldW-4)
-	nameView := m.form.nameInput
-	nameView.Prompt = ""
-	nameView.Width = inW
-	baseView := m.form.baseURLInput
-	baseView.Prompt = ""
-	baseView.Width = inW
-	keyView := m.form.apiKeyInput
-	keyView.Prompt = ""
-	keyView.Width = inW
+	fieldW, _ := formFieldAndInputWidth(outerW)
 
 	labelCell := func(f formField, text string) string {
 		if m.form.focus == f {
@@ -484,11 +471,18 @@ func (m *Model) renderProviderFormBody(outerW int) string {
 		return m.styles.inputBox.Width(fieldW)
 	}
 
+	rowSep := "\n\n"
+	sectionGap := "\n\n"
+	if m.isCompact() {
+		rowSep = "\n"
+		sectionGap = "\n"
+	}
+
 	var rows strings.Builder
 	rows.WriteString(m.styles.renderSectionBar("Connection & Auth", "write-only credentials", innerW) + "\n")
-	rows.WriteString(m.styles.renderRule(innerW) + "\n\n")
+	rows.WriteString(m.styles.renderRule(innerW) + sectionGap)
 
-	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, labelCell(fieldName, "Name"), boxStyle(fieldName).Render(nameView.View())) + "\n\n")
+	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, labelCell(fieldName, "Name"), boxStyle(fieldName).Render(m.form.nameInput.View())) + rowSep)
 
 	formatChips := make([]string, 0, len(provider.Formats()))
 	for index, f := range provider.Formats() {
@@ -502,21 +496,21 @@ func (m *Model) renderProviderFormBody(outerW int) string {
 	if lipgloss.Width(fmtContent) > fieldW-2 {
 		fmtContent = m.styles.pillActive.Render("‹ "+string(m.currentFormat())+" ›") + "  " + m.styles.subtle.Render("←/→ to switch")
 	}
-	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, labelCell(fieldFormat, "Wire Format"), boxStyle(fieldFormat).Render(fmtContent)) + "\n\n")
+	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, labelCell(fieldFormat, "Wire Format"), boxStyle(fieldFormat).Render(fmtContent)) + rowSep)
 
-	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, labelCell(fieldBaseURL, "Base URL"), boxStyle(fieldBaseURL).Render(baseView.View())) + "\n\n")
+	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, labelCell(fieldBaseURL, "Base URL"), boxStyle(fieldBaseURL).Render(m.form.baseURLInput.View())) + rowSep)
 
-	keyLine := keyView.View()
+	keyLine := m.form.apiKeyInput.View()
 	switch {
 	case m.form.clearAPIKey:
 		keyLine += "\n" + m.styles.pillDanger.Render("✕ will clear stored key on save")
 	case m.form.apiKeySet && strings.TrimSpace(m.form.apiKeyInput.Value()) == "":
 		keyLine += "\n" + m.styles.badgeOK.Render("● stored key kept") + " " + m.styles.subtle.Render("(Ctrl+K to clear)")
 	}
-	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, labelCell(fieldAPIKey, "API Key"), boxStyle(fieldAPIKey).Render(keyLine)) + "\n\n")
+	rows.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, labelCell(fieldAPIKey, "API Key"), boxStyle(fieldAPIKey).Render(keyLine)) + sectionGap)
 
 	rows.WriteString(m.styles.renderSectionBar("Capabilities", "press Enter to configure", innerW) + "\n")
-	rows.WriteString(m.styles.renderRule(innerW) + "\n\n")
+	rows.WriteString(m.styles.renderRule(innerW) + sectionGap)
 
 	// Models interactive row
 	modelMain := fmt.Sprintf("%d selected", len(m.form.models))

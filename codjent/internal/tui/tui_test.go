@@ -10,7 +10,9 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/ijaidev/gojent/codjent/internal/app"
+	"github.com/ijaidev/gojent/codjent/internal/mcpcfg"
 	"github.com/ijaidev/gojent/codjent/internal/provider"
 	"github.com/ijaidev/gojent/codjent/internal/provider/catalog"
 	"github.com/ijaidev/gojent/codjent/internal/provider/presets"
@@ -1031,5 +1033,218 @@ func TestModelPickerSelectAndClearAll(t *testing.T) {
 	pressSpecial(model, tea.KeyCtrlT)
 	if len(model.form.models) != matching {
 		t.Fatalf("selected after filtered Ctrl+T = %d, want %d", len(model.form.models), matching)
+	}
+}
+
+func assertViewFits(t *testing.T, label, view string, maxWidth, maxHeight int) {
+	t.Helper()
+	lines := strings.Split(view, "\n")
+	if len(lines) > maxHeight {
+		t.Fatalf("%s exceeds terminal height %d (got %d lines):\n%s", label, maxHeight, len(lines), view)
+	}
+	for i, line := range lines {
+		if w := lipgloss.Width(line); w > maxWidth {
+			t.Fatalf("%s line %d exceeds terminal width %d (got %d):\n%s", label, i+1, maxWidth, w, line)
+		}
+	}
+}
+
+func TestResponsiveLayoutFitsTerminalWidth(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "codjent.db")
+	store, err := sqlite.New(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("sqlite.New: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	cat, err := catalog.New(ctx, store)
+	if err != nil {
+		t.Fatalf("catalog.New: %v", err)
+	}
+	model, err := NewModel(ctx, Options{
+		Catalog:  cat,
+		Presets:  presets.NewManager(filepath.Join(t.TempDir(), "preset-catalog.json")),
+		MCPStore: store,
+	})
+	if err != nil {
+		t.Fatalf("NewModel: %v", err)
+	}
+
+	// Empty dashboard at narrow and wide widths.
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 120, Height: 34}} {
+		_, _ = model.Update(size)
+		assertViewFits(t, "empty-dashboard", model.View(), size.Width, size.Height)
+	}
+
+	// Populate 20 providers (including one with an 80-char name, long URL, stored
+	// API key, and many models) to exercise pagination, breadcrumb truncation,
+	// horizontal input scrolling, and compact-height bounds.
+	longName := strings.Repeat("LongProviderName", 5) // 80 chars
+	longURL := "https://openrouter.ai/api/v1/enterprise/gateway/routing/tenant-1234567890"
+	models := make([]provider.ModelInfo, 0, 20)
+	for i := range 20 {
+		id := "org/model-" + string(rune('a'+i))
+		models = append(models, provider.ModelInfo{ID: id, Name: "Model " + string(rune('A'+i)), ReasoningLevels: []string{"low", "high"}})
+	}
+	_, err = cat.Create(ctx, provider.ConfigInput{
+		Name:         longName,
+		Format:       provider.FormatOpenAICompletion,
+		BaseURL:      longURL,
+		APIKey:       "sk-secret-layout-check",
+		DefaultModel: models[0].ID,
+		Models:       models,
+		Headers: []provider.Header{
+			{Name: "Authorization", Value: "Bearer secret-header-val", Secret: true},
+			{Name: "X-Session-Id", Value: "{{session.id}}", Dynamic: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Create primary: %v", err)
+	}
+	for i := range 19 {
+		_, err = cat.Create(ctx, provider.ConfigInput{
+			Name:   "Provider " + string(rune('A'+i)),
+			Format: provider.FormatOpenAIResponses,
+			Models: []provider.ModelInfo{{ID: "gpt-5", Name: "GPT-5"}},
+		})
+		if err != nil {
+			t.Fatalf("Create %d: %v", i, err)
+		}
+	}
+	for i := range 15 {
+		if err := store.UpsertMCPServer(ctx, mcpcfg.ServerConfig{
+			Name:   "mcp-srv-" + string(rune('a'+i)),
+			Type:   mcpcfg.TransportHTTP,
+			Source: mcpcfg.SourceUser,
+			URL:    "https://mcp.example.com/server/" + string(rune('a'+i)),
+		}); err != nil {
+			t.Fatalf("UpsertMCPServer %d: %v", i, err)
+		}
+	}
+	model.reloadConfigs()
+	model.reloadMCPServers()
+
+	for _, size := range []tea.WindowSizeMsg{{Width: 80, Height: 24}, {Width: 120, Height: 34}} {
+		_, _ = model.Update(size)
+		model.setNotice(noticeOK, "Updated provider successfully.")
+		assertViewFits(t, "populated-dashboard-with-notice", model.View(), size.Width, size.Height)
+		if strings.Contains(model.View(), "sk-secret-layout-check") || strings.Contains(model.View(), "secret-header-val") {
+			t.Fatalf("inspector leaked secret at width %d", size.Width)
+		}
+		model.clearNotice()
+		assertViewFits(t, "populated-dashboard", model.View(), size.Width, size.Height)
+
+		// Delete modal
+		pressRunes(model, "d")
+		assertViewFits(t, "delete-modal", model.View(), size.Width, size.Height)
+		pressSpecial(model, tea.KeyEsc)
+
+		// Preset picker
+		pressRunes(model, "a")
+		assertViewFits(t, "preset-picker", model.View(), size.Width, size.Height)
+		pressSpecial(model, tea.KeyEsc)
+
+		// Edit form (with 80-char name, long URL, stored key message)
+		pressSpecial(model, tea.KeyEnter)
+		assertViewFits(t, "provider-form", model.View(), size.Width, size.Height)
+		if !strings.Contains(model.View(), "Edit") {
+			t.Fatalf("expected Edit label visible in breadcrumb at %dx%d:\n%s", size.Width, size.Height, model.View())
+		}
+		// Verify stored input width matches the rendered box width so long values scroll instead of wrapping.
+		formOuterW, _ := model.providerFormWidths()
+		_, wantInW := formFieldAndInputWidth(formOuterW)
+		if model.form.baseURLInput.Width != wantInW {
+			t.Fatalf("baseURLInput.Width = %d, want %d at %dx%d", model.form.baseURLInput.Width, wantInW, size.Width, size.Height)
+		}
+
+		// Model picker (20+ models, with and without notice)
+		for range 6 {
+			if model.form.focus == fieldModels {
+				break
+			}
+			pressSpecial(model, tea.KeyTab)
+		}
+		pressSpecial(model, tea.KeyEnter)
+		assertViewFits(t, "model-picker", model.View(), size.Width, size.Height)
+		model.setNotice(noticeOK, "Default model updated.")
+		assertViewFits(t, "model-picker-with-notice", model.View(), size.Width, size.Height)
+		model.clearNotice()
+		pressSpecial(model, tea.KeyEsc)
+
+		// Headers editor (with 80-char provider name as middle crumb; "Headers" must remain visible)
+		pressSpecial(model, tea.KeyTab) // -> Headers
+		pressSpecial(model, tea.KeyEnter)
+		headersView := model.View()
+		assertViewFits(t, "headers-editor", headersView, size.Width, size.Height)
+		if !strings.Contains(headersView, "Headers") {
+			t.Fatalf("expected Headers label visible in breadcrumb at %dx%d:\n%s", size.Width, size.Height, headersView)
+		}
+		pressSpecial(model, tea.KeyEsc)
+		pressSpecial(model, tea.KeyEsc)
+
+		// MCP Servers list (15 servers, with notice) & MCP form
+		pressRunes(model, "M")
+		model.setNotice(noticeOK, "Saved MCP server.")
+		assertViewFits(t, "mcp-list-with-notice", model.View(), size.Width, size.Height)
+		model.clearNotice()
+		pressRunes(model, "e")
+		assertViewFits(t, "mcp-form", model.View(), size.Width, size.Height)
+		pressSpecial(model, tea.KeyEsc)
+		pressSpecial(model, tea.KeyEsc)
+	}
+}
+
+func TestDashboardTabAndPageNavigation(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "codjent.db")
+	store, err := sqlite.New(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("sqlite.New: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	cat, err := catalog.New(ctx, store)
+	if err != nil {
+		t.Fatalf("catalog.New: %v", err)
+	}
+	for i := range 10 {
+		_, err := cat.Create(ctx, provider.ConfigInput{
+			Name:   "Provider " + string(rune('A'+i)),
+			Format: provider.FormatOpenAICompletion,
+			Models: []provider.ModelInfo{{ID: "m1", Name: "m1"}},
+		})
+		if err != nil {
+			t.Fatalf("Create %d: %v", i, err)
+		}
+	}
+
+	model, err := NewModel(ctx, Options{
+		Catalog:  cat,
+		Presets:  presets.NewManager(filepath.Join(t.TempDir(), "preset-catalog.json")),
+		MCPStore: store,
+	})
+	if err != nil {
+		t.Fatalf("NewModel: %v", err)
+	}
+
+	// Tab toggles between Providers and MCP Servers views.
+	pressSpecial(model, tea.KeyTab)
+	if model.mode != viewMCPList {
+		t.Fatalf("mode after Tab = %v, want viewMCPList", model.mode)
+	}
+	pressSpecial(model, tea.KeyTab)
+	if model.mode != viewDashboard {
+		t.Fatalf("mode after second Tab = %v, want viewDashboard", model.mode)
+	}
+
+	// Page navigation moves cleanly to end and back to start.
+	pressRunes(model, "G")
+	if model.cursor != 9 {
+		t.Fatalf("cursor after G = %d, want 9", model.cursor)
+	}
+	pressRunes(model, "g")
+	if model.cursor != 0 {
+		t.Fatalf("cursor after g = %d, want 0", model.cursor)
 	}
 }

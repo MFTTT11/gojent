@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/ijaidev/gojent/codjent/internal/mcpcfg"
 )
 
@@ -108,7 +109,7 @@ func (m *Model) reloadMCPServers() {
 		if m.mcpCursor >= len(m.mcpRows) {
 			m.mcpCursor = len(m.mcpRows) - 1
 		}
-		m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.dashboardPageSize())
+		m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.mcpPageSize())
 	}
 }
 
@@ -141,19 +142,19 @@ func (m *Model) updateMCPList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q":
 		return m, tea.Quit
-	case "esc", "b":
+	case "esc", "b", "tab":
 		m.mode = viewDashboard
 		m.clearNotice()
 		return m, nil
 	case "up", "k":
 		if m.mcpCursor > 0 {
 			m.mcpCursor--
-			m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.dashboardPageSize())
+			m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.mcpPageSize())
 		}
 	case "down", "j":
 		if m.mcpCursor < len(m.mcpRows)-1 {
 			m.mcpCursor++
-			m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.dashboardPageSize())
+			m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), m.mcpPageSize())
 		}
 	case "a":
 		m.openNewMCPForm()
@@ -282,104 +283,313 @@ func openTUIBrowser(rawURL string) error {
 
 func (m *Model) viewMCPList() string {
 	var b strings.Builder
-	subtitle := "User SQLite & workspace .mcp.json servers (all secrets write-only)"
+	cw := m.contentWidth()
+
+	rightPill := "SQLite & .mcp.json · write-only"
 	if m.mcpLoggingIn {
-		subtitle = m.spinner.View() + " Waiting for OAuth 2.1 loopback callback..."
+		rightPill = m.spinner.View() + " waiting for OAuth callback…"
 	}
-	b.WriteString(m.styles.header.Render("Codjent · MCP Servers") + "\n" + m.styles.subtitle.Render(subtitle) + "\n\n")
+	b.WriteString(m.renderTopNavBar(viewMCPList, rightPill))
 	b.WriteString(m.renderNotice())
 
 	if m.mcpConfirmDelete {
-		prompt := m.styles.danger.Render(fmt.Sprintf("Delete MCP server %q?", m.mcpDeleteTarget))
-		detail := m.styles.muted.Render("This permanently removes the server configuration, stored env/headers, and OAuth tokens.")
-		b.WriteString(m.styles.panel.Render(prompt + "\n" + detail + "\n\n[y] Confirm delete   [n/Esc] Cancel"))
+		modalW := min(cw, 74)
+		innerW := panelInnerWidth(modalW)
+		var body strings.Builder
+		body.WriteString(m.styles.danger.Render(fmt.Sprintf("⚠ Delete MCP server %q?", m.mcpDeleteTarget)) + "\n\n")
+		body.WriteString(m.styles.normal.Render("This permanently removes the server configuration, stored env/headers, and OAuth tokens.") + "\n\n")
+		body.WriteString(m.styles.renderRule(innerW) + "\n\n")
+		body.WriteString(
+			m.styles.pillDanger.Render("y / Enter · Confirm delete") + "   " +
+				m.styles.pill.Render("n / Esc · Cancel"),
+		)
+		b.WriteString(m.styles.panelDanger.Width(modalW - 2).Render(body.String()))
 		return b.String()
 	}
 
-	var list strings.Builder
 	if len(m.mcpRows) == 0 {
-		list.WriteString(m.styles.muted.Render("No MCP servers configured yet.\n\n"))
-		list.WriteString("Press " + m.styles.accent.Render("a") + " to add a stdio or HTTP MCP server.")
-	} else {
-		list.WriteString(m.styles.section.Render(fmt.Sprintf("MCP Servers (%d)", len(m.mcpRows))) + "\n")
-		pageSize := m.dashboardPageSize()
-		m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), pageSize)
-		end := min(len(m.mcpRows), m.mcpOffset+pageSize)
-		for i := m.mcpOffset; i < end; i++ {
-			list.WriteString(m.renderMCPRow(m.mcpRows[i], i == m.mcpCursor) + "\n")
-		}
+		innerW := panelInnerWidth(cw)
+		var card strings.Builder
+		card.WriteString(m.styles.strong.Render("No MCP servers configured yet") + "\n")
+		card.WriteString(m.styles.muted.Render(truncatePlain("Add user-level stdio or HTTP MCP servers in SQLite, or place a .mcp.json in your workspace.", innerW)) + "\n\n")
+		card.WriteString(m.styles.keyCap.Render("a") + " " + m.styles.strong.Render("Add MCP Server") + "    " + m.styles.keyCap.Render("Tab/Esc") + " " + m.styles.muted.Render("Back to Providers"))
+		b.WriteString(m.panelStyle().Width(cw - 2).Render(card.String()))
+		b.WriteString(m.footerGap())
+		b.WriteString(m.styles.renderKeyBar(cw, []keyHint{
+			{key: "a", label: "add server"},
+			{key: "Tab/Esc", label: "providers"},
+			{key: "q", label: "quit"},
+		}))
+		return b.String()
 	}
-	b.WriteString(m.styles.panel.Render(strings.TrimRight(list.String(), "\n")))
-	b.WriteString("\n")
-	b.WriteString(m.styles.help.Render(
-		"↑/↓ navigate · a add · Enter/e edit · t enable/trust · l oauth login · d delete · Esc providers · q quit",
-	))
+
+	if m.isWide() {
+		leftW, rightW := m.splitWidths()
+		leftBody := m.renderMCPListBody(leftW)
+		rightBody := m.renderMCPInspectorBody(rightW, m.mcpRows[m.mcpCursor])
+		b.WriteString(m.styles.joinSplitPanels(leftBody, leftW, rightBody, rightW))
+	} else {
+		b.WriteString(m.panelStyle().Width(cw - 2).Render(m.renderMCPListBody(cw)))
+		b.WriteString("\n")
+		b.WriteString(m.renderCompactMCPStrip(cw, m.mcpRows[m.mcpCursor]))
+	}
+
+	b.WriteString(m.footerGap())
+	b.WriteString(m.mcpKeyBar(cw))
 	return b.String()
 }
 
-func (m *Model) renderMCPRow(row mcpRow, selected bool) string {
+func (m *Model) mcpKeyBar(cw int) string {
+	return m.styles.renderKeyBar(cw, []keyHint{
+		{key: "↑/↓", label: "nav"},
+		{key: "a", label: "add"},
+		{key: "Enter", label: "edit"},
+		{key: "t", label: "enable/trust"},
+		{key: "l", label: "oauth login"},
+		{key: "d", label: "delete"},
+		{key: "Tab/Esc", label: "providers"},
+		{key: "q", label: "quit"},
+	})
+}
+
+func (m *Model) mcpPageSize() int {
+	cw := m.contentWidth()
+	keyRows := lipgloss.Height(m.mcpKeyBar(cw))
+	chrome := 2 + 3 + m.noticeRows() + 4 + 3 + 2 + 1 + keyRows
+	if m.isCompact() {
+		chrome = 0 + 2 + m.noticeRows() + 2 + 3 + 2 + 0 + keyRows
+	}
+	if !m.isWide() {
+		chrome++ // compact selected-server strip
+	}
+	return m.listPageSize(chrome, 16)
+}
+
+func (m *Model) renderMCPListBody(outerW int) string {
+	innerW := panelInnerWidth(outerW)
+	var list strings.Builder
+
+	userCount, projCount := 0, 0
+	for i := range m.mcpRows {
+		if m.mcpRows[i].server.Source == mcpcfg.SourceProject {
+			projCount++
+		} else {
+			userCount++
+		}
+	}
+	summary := fmt.Sprintf("%d user · %d project", userCount, projCount)
+	list.WriteString(m.styles.renderSectionBar(fmt.Sprintf("MCP Servers (%d)", len(m.mcpRows)), summary, innerW) + "\n")
+	list.WriteString(m.styles.renderRule(innerW) + "\n")
+
+	statusW := 19
+	typeW := 7
+	nameW := 14
+	if innerW < 68 {
+		nameW = 12
+	}
+	targetW := max(10, innerW-2-statusW-2-nameW-2-typeW-2)
+
+	hdr := "  " +
+		padRightPlain("STATUS", statusW) + "  " +
+		padRightPlain("SERVER", nameW) + "  " +
+		padRightPlain("TYPE", typeW) + "  " +
+		padRightPlain("ENDPOINT / COMMAND", targetW)
+	list.WriteString(m.styles.tableHeader.Render(truncatePlain(hdr, innerW)) + "\n")
+
+	pageSize := m.mcpPageSize()
+	m.mcpOffset = clampOffset(m.mcpCursor, m.mcpOffset, len(m.mcpRows), pageSize)
+	end := min(len(m.mcpRows), m.mcpOffset+pageSize)
+	for i := m.mcpOffset; i < end; i++ {
+		list.WriteString(m.renderMCPRow(m.mcpRows[i], i == m.mcpCursor, innerW, statusW, nameW, typeW, targetW) + "\n")
+	}
+	if scroll := renderScrollBar(m.mcpOffset, pageSize, len(m.mcpRows)); scroll != "" {
+		list.WriteString("\n" + m.styles.muted.Render(scroll))
+	}
+	return strings.TrimRight(list.String(), "\n")
+}
+
+func (m *Model) renderMCPRow(row mcpRow, selected bool, innerW, statusW, nameW, typeW, targetW int) string {
 	pub := row.server.Public(row.authenticated)
-	var status string
+	var statusText string
+	var statusStyle lipgloss.Style
 	switch {
 	case pub.Source == mcpcfg.SourceProject && row.trusted:
-		status = m.styles.badgeOK.Render("● project:trusted")
+		statusText = "● project:trusted"
+		statusStyle = m.styles.badgeOK
 	case pub.Source == mcpcfg.SourceProject:
-		status = m.styles.badgeWarn.Render("⚠ project:untrusted")
+		statusText = "⚠ project:untrusted"
+		statusStyle = m.styles.badgeWarn
 	case pub.Disabled:
-		status = m.styles.badgeMuted.Render("○ disabled")
+		statusText = "○ disabled"
+		statusStyle = m.styles.badgeMuted
 	default:
-		status = m.styles.badgeOK.Render("● active")
+		statusText = "● active"
+		statusStyle = m.styles.badgeOK
 	}
 
-	parts := []string{
-		status,
-		pub.Name,
-		m.styles.muted.Render(fmt.Sprintf("[%s]", pub.Type)),
+	nameStyle := m.styles.normal
+	if selected {
+		nameStyle = m.styles.strong
 	}
+	if pub.Disabled {
+		nameStyle = m.styles.muted
+	}
+
+	target := pub.Command
+	var badgeText string
+	badgeStyle := m.styles.muted
 	if pub.Type == mcpcfg.TransportHTTP {
-		parts = append(parts, m.styles.muted.Render(pub.URL))
-		if len(pub.HeaderKeys) > 0 {
-			parts = append(parts, m.styles.muted.Render(fmt.Sprintf("%d header(s)", len(pub.HeaderKeys))))
-		}
+		target = compactURLDisplay(pub.URL)
 		if pub.OAuthAuthenticated {
-			parts = append(parts, m.styles.badgeOK.Render("oauth: signed in"))
+			badgeText = "oauth: signed in"
+			badgeStyle = m.styles.badgeOK
+		} else if len(pub.HeaderKeys) > 0 && !m.isWide() {
+			badgeText = fmt.Sprintf("%d header(s)", len(pub.HeaderKeys))
+		}
+	} else if len(pub.EnvKeys) > 0 && !m.isWide() {
+		badgeText = fmt.Sprintf("%d env", len(pub.EnvKeys))
+	}
+
+	segs := []rowSeg{
+		{text: padRightPlain(statusText, statusW) + "  ", style: statusStyle},
+		{text: padRightPlain(pub.Name, nameW) + "  ", style: nameStyle},
+		{text: padRightPlain("["+string(pub.Type)+"]", typeW) + "  ", style: m.styles.badgeInfo},
+	}
+	if badgeText != "" {
+		badgeW := lipgloss.Width(badgeText)
+		if targetW > badgeW+6 {
+			urlW := targetW - badgeW - 3
+			segs = append(segs,
+				rowSeg{text: truncatePlain(target, urlW) + " · ", style: m.styles.muted},
+				rowSeg{text: badgeText, style: badgeStyle},
+			)
+		} else {
+			segs = append(segs, rowSeg{text: truncatePlain(badgeText, targetW), style: badgeStyle})
 		}
 	} else {
-		parts = append(parts, m.styles.muted.Render(pub.Command))
+		segs = append(segs, rowSeg{text: truncatePlain(target, targetW), style: m.styles.muted})
+	}
+
+	return m.styles.renderSelectableRow(innerW, selected, segs...)
+}
+
+func (m *Model) renderCompactMCPStrip(cw int, row mcpRow) string {
+	pub := row.server.Public(row.authenticated)
+	parts := []string{
+		fmt.Sprintf("[%s]", pub.Type),
+	}
+	if pub.Type == mcpcfg.TransportHTTP {
+		parts = append(parts, pub.URL)
+		if len(pub.HeaderKeys) > 0 {
+			parts = append(parts, fmt.Sprintf("%d header(s)", len(pub.HeaderKeys)))
+		}
+		if pub.OAuthAuthenticated {
+			parts = append(parts, "oauth: signed in")
+		}
+	} else {
+		parts = append(parts, pub.Command)
 		if len(pub.EnvKeys) > 0 {
-			parts = append(parts, m.styles.muted.Render(fmt.Sprintf("%d env var(s)", len(pub.EnvKeys))))
+			parts = append(parts, fmt.Sprintf("%d env var(s)", len(pub.EnvKeys)))
+		}
+	}
+	text := "Selected: " + pub.Name + " · " + strings.Join(parts, " · ")
+	return m.styles.metaPill.Width(cw).Render(truncatePlain(text, cw-2))
+}
+
+func (m *Model) renderMCPInspectorBody(outerW int, row mcpRow) string {
+	innerW := panelInnerWidth(outerW)
+	pub := row.server.Public(row.authenticated)
+	var b strings.Builder
+
+	var pill string
+	switch {
+	case pub.Source == mcpcfg.SourceProject && row.trusted:
+		pill = m.styles.pillOK.Render("● project:trusted")
+	case pub.Source == mcpcfg.SourceProject:
+		pill = m.styles.pillWarn.Render("⚠ project:untrusted")
+	case pub.Disabled:
+		pill = m.styles.pill.Render("○ disabled")
+	default:
+		pill = m.styles.pillOK.Render("● active")
+	}
+	titleW := max(8, innerW-lipgloss.Width(pill)-1)
+	title := m.styles.strong.Render(truncatePlain(pub.Name, titleW))
+	gap := max(1, innerW-lipgloss.Width(title)-lipgloss.Width(pill))
+	b.WriteString(title + strings.Repeat(" ", gap) + pill + "\n")
+	b.WriteString(m.styles.renderRule(innerW) + "\n")
+
+	const kw = 10
+	sourceText := "User SQLite"
+	if pub.Source == mcpcfg.SourceProject {
+		sourceText = "Workspace .mcp.json"
+	}
+	b.WriteString(m.styles.renderKV("Source", sourceText, kw, innerW) + "\n")
+	b.WriteString(m.styles.renderKV("Transport", string(pub.Type), kw, innerW) + "\n")
+
+	if pub.Type == mcpcfg.TransportHTTP {
+		b.WriteString(m.styles.renderKV("URL", pub.URL, kw, innerW) + "\n")
+		oauthLabel := m.styles.muted.Render("not signed in")
+		if pub.OAuthAuthenticated {
+			oauthLabel = m.styles.badgeOK.Render("● oauth: signed in")
+		}
+		b.WriteString(m.styles.muted.Render(padRightPlain("OAuth", kw)) + " " + oauthLabel + "\n")
+		if len(pub.HeaderKeys) > 0 {
+			b.WriteString(m.styles.renderKV("Headers", fmt.Sprintf("%d header(s): %s", len(pub.HeaderKeys), strings.Join(pub.HeaderKeys, ", ")), kw, innerW) + "\n")
+		} else {
+			b.WriteString(m.styles.renderKV("Headers", "none", kw, innerW) + "\n")
+		}
+	} else {
+		b.WriteString(m.styles.renderKV("Command", pub.Command, kw, innerW) + "\n")
+		if len(pub.Args) > 0 {
+			b.WriteString(m.styles.renderKV("Args", strings.Join(pub.Args, " "), kw, innerW) + "\n")
+		}
+		if len(pub.EnvKeys) > 0 {
+			b.WriteString(m.styles.renderKV("Env Vars", fmt.Sprintf("%d env var(s): %s", len(pub.EnvKeys), strings.Join(pub.EnvKeys, ", ")), kw, innerW) + "\n")
+		} else {
+			b.WriteString(m.styles.renderKV("Env Vars", "none", kw, innerW) + "\n")
 		}
 	}
 
-	prefix := "  "
-	if selected {
-		prefix = "▸ "
-		return m.styles.selected.Render(prefix + strings.Join(parts, "  "))
+	b.WriteString("\n" + m.styles.renderRule(innerW) + "\n")
+	if pub.Source == mcpcfg.SourceProject {
+		if row.trusted {
+			b.WriteString(m.styles.muted.Render("Trusted workspace server. Press t to revoke trust or edit .mcp.json directly."))
+		} else {
+			b.WriteString(m.styles.badgeWarn.Render("Untrusted workspace server.") + "\n" + m.styles.muted.Render("Press t to trust this config hash before running or logging in."))
+		}
+	} else {
+		b.WriteString(m.styles.muted.Render("All stored env vars, headers, and OAuth tokens are write-only and never displayed."))
 	}
-	return m.styles.normal.Render(prefix + strings.Join(parts, "  "))
+
+	return strings.TrimRight(b.String(), "\n")
 }
 
 func newMCPFormInputs() (nameIn, targetIn, argsIn, secretIn, scopesIn textinput.Model) {
 	nameIn = textinput.New()
+	nameIn.Prompt = ""
 	nameIn.Placeholder = "e.g. github, postgres, docs"
 	nameIn.CharLimit = 80
 	nameIn.Width = 52
 
 	targetIn = textinput.New()
+	targetIn.Prompt = ""
 	targetIn.Placeholder = "command or https://..."
 	targetIn.Width = 52
 
 	argsIn = textinput.New()
+	argsIn.Prompt = ""
 	argsIn.Placeholder = "space-separated args (stdio) or OAuth client ID (http)"
 	argsIn.Width = 52
 
 	secretIn = textinput.New()
+	secretIn.Prompt = ""
 	secretIn.Placeholder = "write-only KEY=VALUE (stdio) or Header:Value (http)"
 	secretIn.EchoMode = textinput.EchoPassword
 	secretIn.EchoCharacter = '•'
 	secretIn.Width = 52
 
 	scopesIn = textinput.New()
+	scopesIn.Prompt = ""
 	scopesIn.Placeholder = "optional OAuth scopes (space/comma separated)"
 	scopesIn.Width = 52
 	return nameIn, targetIn, argsIn, secretIn, scopesIn
@@ -396,6 +606,7 @@ func (m *Model) openNewMCPForm() {
 		secretInput: secretIn,
 		scopesInput: scopesIn,
 	}
+	m.syncInputWidths()
 	m.syncMCPFormFocus()
 	m.mode = viewMCPForm
 	m.clearNotice()
@@ -432,6 +643,7 @@ func (m *Model) openEditMCPForm(srv mcpcfg.ServerConfig) {
 		secretInput: secretIn,
 		scopesInput: scopesIn,
 	}
+	m.syncInputWidths()
 	m.syncMCPFormFocus()
 	m.mode = viewMCPForm
 	m.clearNotice()
@@ -642,38 +854,70 @@ func splitMCPScopes(raw string) []string {
 
 func (m *Model) viewMCPForm() string {
 	var b strings.Builder
-	title := "Add MCP Server"
+	cw := m.contentWidth()
+	cardW := min(cw, 96)
+	innerW := panelInnerWidth(cardW)
+	fieldW, _ := formFieldAndInputWidth(cardW)
+
+	crumb := "Add MCP Server"
 	if m.mcpForm.editingName != "" {
-		title = "Edit MCP Server · " + m.mcpForm.editingName
+		crumb = "Edit · " + m.mcpForm.editingName
 	}
-	b.WriteString(m.styles.header.Render("Codjent · "+title) + "\n")
-	b.WriteString(m.styles.subtitle.Render("Secrets are write-only and never displayed") + "\n\n")
+	b.WriteString(m.renderBreadcrumbHeader([]string{"MCP Servers", crumb}, "write-only secrets"))
 	b.WriteString(m.renderNotice())
 
 	label := func(field mcpFormField, text string) string {
 		if m.mcpForm.focus == field {
-			return m.styles.labelFocus.Render(text)
+			return m.styles.labelFocus.Render("▌ " + text)
 		}
-		return m.styles.label.Render(text)
+		return m.styles.label.Render("  " + text)
+	}
+	box := func(field mcpFormField) lipgloss.Style {
+		if m.mcpForm.focus == field {
+			return m.styles.inputBoxFocus.Width(fieldW)
+		}
+		return m.styles.inputBox.Width(fieldW)
+	}
+
+	httpPill := m.styles.pill.Render("http")
+	stdioPill := m.styles.pill.Render("stdio")
+	if m.mcpForm.transport == mcpcfg.TransportHTTP {
+		httpPill = m.styles.pillActive.Render("http")
+	} else {
+		stdioPill = m.styles.pillActive.Render("stdio")
+	}
+	transportVal := httpPill + " " + stdioPill + "  " + m.styles.subtle.Render("←/→ or Space to switch")
+
+	rowSep := "\n\n"
+	if m.isCompact() {
+		rowSep = "\n"
 	}
 
 	var form strings.Builder
-	form.WriteString(label(mcpFieldName, "Name") + m.mcpForm.nameInput.View() + "\n")
-	transportVal := fmt.Sprintf("< %s >  (←/→ switch)", m.mcpForm.transport)
-	form.WriteString(label(mcpFieldTransport, "Transport") + transportVal + "\n")
+	form.WriteString(m.styles.renderSectionBar("Server Configuration", "secrets are write-only and never displayed", innerW) + "\n")
+	form.WriteString(m.styles.renderRule(innerW) + rowSep)
+
+	form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldName, "Name"), box(mcpFieldName).Render(m.mcpForm.nameInput.View())) + rowSep)
+	form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldTransport, "Transport"), box(mcpFieldTransport).Render(transportVal)) + rowSep)
+
 	if m.mcpForm.transport == mcpcfg.TransportHTTP {
-		form.WriteString(label(mcpFieldTarget, "URL") + m.mcpForm.targetInput.View() + "\n")
-		form.WriteString(label(mcpFieldArgs, "OAuth Client") + m.mcpForm.argsInput.View() + "\n")
-		form.WriteString(label(mcpFieldSecret, "Add Header") + m.mcpForm.secretInput.View() + "\n")
-		form.WriteString(label(mcpFieldScopes, "OAuth Scopes") + m.mcpForm.scopesInput.View() + "\n")
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldTarget, "URL"), box(mcpFieldTarget).Render(m.mcpForm.targetInput.View())) + rowSep)
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldArgs, "OAuth Client"), box(mcpFieldArgs).Render(m.mcpForm.argsInput.View())) + rowSep)
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldSecret, "Add Header"), box(mcpFieldSecret).Render(m.mcpForm.secretInput.View())) + rowSep)
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldScopes, "OAuth Scopes"), box(mcpFieldScopes).Render(m.mcpForm.scopesInput.View())))
 	} else {
-		form.WriteString(label(mcpFieldTarget, "Command") + m.mcpForm.targetInput.View() + "\n")
-		form.WriteString(label(mcpFieldArgs, "Args") + m.mcpForm.argsInput.View() + "\n")
-		form.WriteString(label(mcpFieldSecret, "Add Env") + m.mcpForm.secretInput.View() + "\n")
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldTarget, "Command"), box(mcpFieldTarget).Render(m.mcpForm.targetInput.View())) + rowSep)
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldArgs, "Args"), box(mcpFieldArgs).Render(m.mcpForm.argsInput.View())) + rowSep)
+		form.WriteString(lipgloss.JoinHorizontal(lipgloss.Center, label(mcpFieldSecret, "Add Env"), box(mcpFieldSecret).Render(m.mcpForm.secretInput.View())))
 	}
 
-	b.WriteString(m.styles.panel.Render(strings.TrimRight(form.String(), "\n")))
-	b.WriteString("\n")
-	b.WriteString(m.styles.help.Render("Tab/↑/↓ move · ←/→ transport · Ctrl+S/Enter save · Esc cancel"))
+	b.WriteString(m.panelStyle().Width(cardW - 2).Render(form.String()))
+	b.WriteString(m.footerGap())
+	b.WriteString(m.styles.renderKeyBar(cw, []keyHint{
+		{key: "Tab/↑/↓", label: "move"},
+		{key: "←/→", label: "transport"},
+		{key: "Ctrl+S/Enter", label: "save"},
+		{key: "Esc", label: "cancel"},
+	}))
 	return b.String()
 }

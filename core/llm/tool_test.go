@@ -96,6 +96,31 @@ func TestToolResultPart_Validate(t *testing.T) {
 			want:   llm.ErrInvalidToolResult,
 		},
 		{
+			name:   "invalid input requests",
+			result: llm.ToolResult{CallID: "c", Status: llm.ToolStatusInputRequired, InputRequests: json.RawMessage(`[`)},
+			want:   llm.ErrInvalidToolResult,
+		},
+		{
+			name:   "invalid nested file",
+			result: llm.ToolResult{CallID: "c", Content: []llm.Part{llm.FileFromID("", "image/png")}},
+			want:   llm.ErrInvalidPart,
+		},
+		{
+			name:   "empty nested text",
+			result: llm.ToolResult{CallID: "c", Content: []llm.Part{llm.NewTextPart("")}},
+			want:   llm.ErrInvalidPart,
+		},
+		{
+			name:   "unknown kind",
+			result: llm.ToolResult{CallID: "c", Kind: "remote"},
+			want:   llm.ErrInvalidToolResult,
+		},
+		{
+			name:   "unknown status",
+			result: llm.ToolResult{CallID: "c", Status: "pending"},
+			want:   llm.ErrInvalidToolResult,
+		},
+		{
 			name:   "invalid structured",
 			result: llm.ToolResult{CallID: "c", Structured: json.RawMessage(`{`)},
 			want:   llm.ErrInvalidToolResult,

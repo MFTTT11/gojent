@@ -25,8 +25,8 @@ func TestSliceStream_Close(t *testing.T) {
 func TestChannelStream(t *testing.T) {
 	ch := make(chan llm.StreamEvent, 2)
 	errCh := make(chan error, 1)
-	canceled := false
-	cancel := func() { canceled = true }
+	cancels := 0
+	cancel := func() { cancels++ }
 	stream := llm.NewChannelStream(context.Background(), cancel, ch, errCh)
 
 	ch <- llm.PartDelta{Index: 0, Kind: llm.PartTypeText, Text: "part1"}
@@ -53,8 +53,24 @@ func TestChannelStream(t *testing.T) {
 	if err := stream.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if !canceled {
-		t.Error("cancel was not called")
+	if err := stream.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+	if cancels != 1 {
+		t.Errorf("cancel called %d times, want once", cancels)
+	}
+	if _, err := stream.Recv(); !errors.Is(err, llm.ErrStreamClosed) {
+		t.Errorf("Recv after Close = %v, want ErrStreamClosed", err)
+	}
+}
+
+func TestChannelStream_CancellationWithoutEvents(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	stream := llm.NewChannelStream(ctx, cancel, make(chan llm.StreamEvent), nil)
+	defer func() { _ = stream.Close() }()
+	cancel()
+	if _, err := stream.Recv(); !errors.Is(err, context.Canceled) {
+		t.Errorf("Recv = %v, want context.Canceled", err)
 	}
 }
 
@@ -371,5 +387,149 @@ func TestAssembler_FinishSkipsEmptyParts(t *testing.T) {
 	}
 	if len(response.Message.Content) != 1 || response.Message.Text() != "kept" {
 		t.Errorf("content = %+v", response.Message.Content)
+	}
+}
+
+func TestAssembler_LateStartsAndSnapshots(t *testing.T) {
+	reasoning := llm.NewReasoningPart("")
+	reasoning.Summary = []string{"summary"}
+	if err := reasoning.Set("test", "signature"); err != nil {
+		t.Fatal(err)
+	}
+	events := []llm.StreamEvent{
+		&llm.MessageStart{ID: "response"},
+		&llm.PartDelta{Kind: llm.PartTypeReasoning, Text: "partial"},
+		&llm.PartStart{Part: reasoning},
+		&llm.PartDelta{Kind: llm.PartTypeReasoning, Text: "revised", Replace: true},
+		&llm.PartEnd{},
+		&llm.PartDelta{Index: 1, Kind: llm.PartTypeRefusal, Text: "partial"},
+		&llm.PartDelta{Index: 1, Kind: llm.PartTypeRefusal, Text: "cannot", Replace: true},
+		&llm.PartDelta{Index: 1, Kind: llm.PartTypeRefusal, Text: " answer"},
+		&llm.PartEnd{Index: 1},
+		&llm.ProviderEvent{Provider: "test", Raw: json.RawMessage(`{"id":1}`)},
+		&llm.MessageEnd{},
+	}
+	a := llm.NewAssembler("")
+	for _, event := range events {
+		if err := a.Apply(event); err != nil {
+			t.Fatalf("Apply(%T): %v", event, err)
+		}
+	}
+	// The adapter can reuse its buffers after the late start is merged.
+	reasoning.Summary[0] = "changed"
+	reasoning.Provider["test"][1] = 'X'
+	resp, err := a.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.ID != "response" || resp.Message.Role != llm.RoleAssistant || string(resp.Message.Provider["test"]) != `{"id":1}` {
+		t.Errorf("response = %+v", resp)
+	}
+	if len(resp.Message.Content) != 2 {
+		t.Fatalf("content = %+v", resp.Message.Content)
+	}
+	got := resp.Message.Content[0].(*llm.ReasoningPart)
+	if got.Text != "revised" || len(got.Summary) != 1 || got.Summary[0] != "summary" {
+		t.Errorf("reasoning = %+v", got)
+	}
+	var signature string
+	if err := got.Get("test", &signature); err != nil || signature != "signature" {
+		t.Errorf("signature = %q, err = %v", signature, err)
+	}
+	if refusal := resp.Message.Content[1].(*llm.RefusalPart); refusal.Text != "cannot answer" {
+		t.Errorf("refusal = %q", refusal.Text)
+	}
+}
+
+func TestAssembler_ToolCallReplacementPreservesIdentity(t *testing.T) {
+	a := llm.NewAssembler("")
+	for _, event := range []llm.StreamEvent{
+		llm.PartDelta{Kind: llm.PartTypeToolCall, Call: &llm.ToolCallDelta{Name: "lookup"}},
+		llm.PartStart{Part: llm.NewToolCallPart(llm.ToolCall{
+			CallID: "call", ItemID: "item", Input: json.RawMessage(`{"old":true}`),
+		})},
+		llm.PartDelta{Kind: llm.PartTypeToolCall, Replace: true, Call: &llm.ToolCallDelta{InputFragment: `{"q":`}},
+		llm.PartDelta{Kind: llm.PartTypeToolCall, Call: &llm.ToolCallDelta{InputFragment: `"go"}`}},
+		llm.MessageEnd{},
+	} {
+		if err := a.Apply(event); err != nil {
+			t.Fatalf("Apply(%T): %v", event, err)
+		}
+	}
+	resp, err := a.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := resp.Message.ToolCalls()
+	if len(calls) != 1 || calls[0].Name != "lookup" || calls[0].CallID != "call" ||
+		calls[0].ItemID != "item" || string(calls[0].Input) != `{"q":"go"}` {
+		t.Errorf("calls = %+v", calls)
+	}
+}
+
+func TestAssembler_RejectsMalformedEvents(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		event llm.StreamEvent
+		want  error
+	}{
+		{"typed nil", (*llm.PartDelta)(nil), llm.ErrInvalidPart},
+		{"missing part", llm.PartStart{}, llm.ErrInvalidPart},
+		{"missing kind", llm.PartDelta{Text: "text"}, llm.ErrInvalidPart},
+		{"file delta", llm.PartDelta{Kind: llm.PartTypeFile, Text: "data"}, llm.ErrInvalidPart},
+		{"call on text", llm.PartDelta{Kind: llm.PartTypeText, Call: &llm.ToolCallDelta{}}, llm.ErrInvalidPart},
+		{"call on reasoning", llm.PartDelta{Kind: llm.PartTypeReasoning, Call: &llm.ToolCallDelta{}}, llm.ErrInvalidPart},
+		{"call on refusal", llm.PartDelta{Kind: llm.PartTypeRefusal, Call: &llm.ToolCallDelta{}}, llm.ErrInvalidPart},
+		{"text on call", llm.PartDelta{Kind: llm.PartTypeToolCall, Text: "text"}, llm.ErrInvalidPart},
+		{"missing call", llm.PartDelta{Kind: llm.PartTypeToolCall}, llm.ErrInvalidToolCall},
+		{"missing provider", llm.ProviderEvent{Raw: json.RawMessage(`{}`)}, llm.ErrInvalidPart},
+		{"unknown status", llm.MessageEnd{Status: "unknown"}, llm.ErrInvalidMessage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := llm.NewAssembler("").Apply(tc.event); !errors.Is(err, tc.want) {
+				t.Fatalf("Apply = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAssembler_FinishRejectsIncompleteContent(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		delta llm.PartDelta
+		want  error
+	}{
+		{"gap", llm.PartDelta{Index: 1, Kind: llm.PartTypeText, Text: "second"}, llm.ErrInvalidMessage},
+		{"empty", llm.PartDelta{Kind: llm.PartTypeRefusal}, llm.ErrInvalidMessage},
+		{"truncated arguments", llm.PartDelta{Kind: llm.PartTypeToolCall, Call: &llm.ToolCallDelta{
+			Name: "lookup", CallID: "call", InputFragment: `{"q":`,
+		}}, llm.ErrInvalidToolCall},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := llm.NewAssembler("")
+			if err := a.Apply(tc.delta); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Apply(llm.MessageEnd{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.Finish(); !errors.Is(err, tc.want) {
+				t.Fatalf("Finish = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSliceStream_CancellationStopsBufferedEvents(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream := llm.NewSliceStream(ctx, []llm.StreamEvent{llm.MessageStart{ID: "first"}, llm.MessageEnd{}})
+	defer func() { _ = stream.Close() }()
+	if event, err := stream.Recv(); err != nil || event != (llm.MessageStart{ID: "first"}) {
+		t.Fatalf("first Recv = %v, %v", event, err)
+	}
+	cancel()
+	if event, err := stream.Recv(); event != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("Recv after cancellation = %v, %v, want nil, context.Canceled", event, err)
 	}
 }

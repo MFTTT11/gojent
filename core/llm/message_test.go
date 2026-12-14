@@ -3,6 +3,7 @@ package llm_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/ijaidev/gojent/core/llm"
@@ -161,6 +162,30 @@ func TestValidateTranscript(t *testing.T) {
 				llm.UserMessage("hi"),
 				llm.AssistantMessageWithParts(call("a", llm.ToolKindFunction)),
 			},
+		},
+		{
+			name: "same call id but wrong tool name",
+			messages: []llm.Message{
+				llm.AssistantMessageWithParts(call("a", llm.ToolKindFunction)),
+				llm.ToolResultsMessage(llm.ToolResult{CallID: "a", Name: "other"}),
+			},
+			want: llm.ErrInvalidMessage,
+		},
+		{
+			name: "function result for MCP call",
+			messages: []llm.Message{
+				llm.AssistantMessageWithParts(call("a", llm.ToolKindMCP)),
+				llm.UserMessageWithParts(result("a")),
+			},
+			want: llm.ErrInvalidMessage,
+		},
+		{
+			name: "assistant continues before result",
+			messages: []llm.Message{
+				llm.AssistantMessageWithParts(call("a", llm.ToolKindFunction)),
+				llm.AssistantMessage("done"),
+			},
+			want: llm.ErrInvalidMessage,
 		},
 		{
 			name: "missing result",
@@ -383,5 +408,40 @@ func TestMarshalMessage_FormatVersion(t *testing.T) {
 	}
 	if _, err := llm.UnmarshalMessage([]byte(`{"role":"user"}`)); !errors.Is(err, llm.ErrUnsupportedFormatVersion) {
 		t.Errorf("missing version = %v, want ErrUnsupportedFormatVersion", err)
+	}
+}
+
+func TestCloneParts_IsolatesReplayData(t *testing.T) {
+	reasoning := llm.NewReasoningPart("")
+	reasoning.Summary = []string{"original"}
+	refusal := llm.NewRefusalPart("declined")
+	if err := refusal.Set("test", "token"); err != nil {
+		t.Fatal(err)
+	}
+	result := llm.NewToolResultPart(llm.ToolResult{
+		CallID: "call", Status: llm.ToolStatusInputRequired,
+		Content:       []llm.Part{llm.FileFromBytes([]byte("image"), "image/png")},
+		Structured:    json.RawMessage(`{"count":1}`),
+		InputRequests: json.RawMessage(`["confirm"]`),
+	})
+
+	parts := []llm.Part{reasoning, refusal, result}
+	clone := llm.CloneParts(parts)
+	if !reflect.DeepEqual(clone, parts) {
+		t.Fatal("clone lost replay data")
+	}
+	clone[0].(*llm.ReasoningPart).Summary[0] = "changed"
+	clone[1].(*llm.RefusalPart).Provider["test"][1] = 'X'
+	copied := clone[2].(*llm.ToolResultPart)
+	copied.Content[0].(*llm.FilePart).Data[0] = 'X'
+	copied.Structured[0] = '['
+	copied.InputRequests[0] = '{'
+
+	if reasoning.Summary[0] != "original" || string(refusal.Provider["test"]) != `"token"` {
+		t.Error("clone shares summary or provider bytes with original")
+	}
+	if string(result.Content[0].(*llm.FilePart).Data) != "image" ||
+		string(result.Structured) != `{"count":1}` || string(result.InputRequests) != `["confirm"]` {
+		t.Error("clone shares tool result buffers with original")
 	}
 }

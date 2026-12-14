@@ -51,3 +51,20 @@ func (testStreamer) Stream(context.Context, *llm.Request) (llm.Stream, error) {
 // Streamer must include Model: a streamer that cannot generate is not a
 // valid llm.Streamer.
 var _ llm.Streamer = testStreamer{}
+
+func TestError_Retryable(t *testing.T) {
+	for _, tc := range []struct {
+		kind llm.Kind
+		want bool
+	}{
+		{llm.KindRateLimit, true}, {llm.KindOverloaded, true}, {llm.KindTimeout, true},
+		{llm.KindAuth, false}, {llm.KindInvalid, false}, {llm.KindContextOverflow, false},
+		{llm.KindSafety, false}, {llm.KindCanceled, false}, {llm.KindProvider, false},
+		{"unknown", false},
+	} {
+		err := &llm.Error{Kind: tc.kind}
+		if err.Retryable() != tc.want {
+			t.Errorf("Retryable(%q) = %v, want %v", tc.kind, err.Retryable(), tc.want)
+		}
+	}
+}

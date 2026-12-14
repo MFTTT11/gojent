@@ -8,9 +8,11 @@ pkg: codjent
 
 Codjent (`github.com/ijaidev/gojent/codjent`) is an ACP-first local coding agent built on the Gojent runtime to exercise the loop, typed tools, MCP client, policies, managed subagents, and persistence end to end. **Codjent is a sample application, not a supported product**—it omits authentication, multi-tenant isolation, and hosted deployment features, and exists as a concrete reference you can inspect or copy from.
 
+For a first session, [try the Codjent demo and T3 Code quickstart](https://gojent.com/codjent).
+
 ## Install and run
 
-Codjent lives in its own Go module (`codjent/`) and requires Go 1.25 or newer:
+Codjent lives in its own Go module (`codjent/`) and requires Go 1.25.5 or newer.
 
 ```bash
 go install github.com/ijaidev/gojent/codjent/cmd/codjent@latest

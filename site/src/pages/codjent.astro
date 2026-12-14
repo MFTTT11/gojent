@@ -1,0 +1,226 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import CodjentFlow from '../components/CodjentFlow.astro';
+import CodjentSession from '../components/CodjentSession.astro';
+
+const description = 'Codjent is a local coding agent built with Gojent. Try a sample edit, connect T3 Code, and trace a prompt through the Go source.';
+const repo = 'https://github.com/ijaidev/gojent';
+const source = `${repo}/blob/main/codjent/internal`;
+const highlights = [
+  {
+    title: 'Approvals',
+    detail: 'Codjent can read a file immediately. For an edit, it sends the proposed change to the client for approval. If the permission request fails, the edit stays blocked.',
+    file: 'acp/permissions.go',
+  },
+  {
+    title: 'Persistent threads',
+    detail: 'Codjent saves messages and tool results in SQLite. When you resume a thread, the client can replay the conversation, including partial responses from interrupted runs.',
+    file: 'store/sqlite/sqlite.go',
+  },
+  {
+    title: 'MCP servers',
+    detail: 'Codjent merges server settings from the client, your user profile, and the project. It asks for approval before using a new or changed workspace .mcp.json file.',
+    file: 'acp/mcp.go',
+  },
+  {
+    title: 'Subagents',
+    detail: 'An explorer can search the workspace with read-only tools. A worker can propose edits and run commands, with permission requests routed to its own session.',
+    file: 'app/subagents.go',
+  },
+];
+---
+
+<BaseLayout
+  title="Codjent — A local coding agent built with Gojent"
+  description={description}
+  jsonLd={{
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareSourceCode',
+    name: 'Codjent',
+    description,
+    url: new URL('/codjent', Astro.site).href,
+    codeRepository: repo,
+    programmingLanguage: 'Go',
+    license: 'https://opensource.org/licenses/Apache-2.0',
+  }}
+>
+  <main id="main-content" data-pagefind-body class="mx-auto max-w-[1280px] px-4 sm:px-6">
+    <section class="grid items-center gap-10 py-12 sm:py-16 lg:grid-cols-[1fr_1.15fr] lg:gap-16 lg:py-20">
+      <div>
+        <h1 class="font-display text-[clamp(2.25rem,4.5vw,3.5rem)] leading-[1.08] font-semibold tracking-[-0.025em]">Codjent</h1>
+        <p class="mt-5 max-w-[48ch] text-lg text-ink">
+          Codjent is a local coding agent built with Gojent. Choose a model in your
+          terminal, then use an ACP client like T3 Code to ask questions, review
+          diffs, and approve edits.
+        </p>
+        <p class="mt-4 max-w-[52ch] text-ink-2">
+          Codjent is an unsupported sample app for developers building their own
+          agents. It has no authentication or multi-tenant isolation.
+        </p>
+        <div class="mt-7 flex flex-wrap items-center gap-4 text-sm font-medium">
+          <a href="#quickstart" class="rounded-[var(--radius-md)] bg-teal px-[18px] py-[10px] text-canvas hover:bg-teal-bright">
+            Five-minute quickstart <span aria-hidden="true">↓</span>
+          </a>
+          <a href={`${repo}/tree/main/codjent`} class="text-teal hover:underline">
+            View source <span aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </div>
+      <CodjentSession />
+    </section>
+
+    <section class="border-t border-border py-14 sm:py-20">
+      <h2 id="quickstart">Your first session</h2>
+      <p class="mt-3 max-w-[68ch] text-ink-2">
+        You’ll need Go 1.25.5 or newer, a model provider or local model server,
+        and an Agent Client Protocol (ACP) v2 client such as T3 Code.
+      </p>
+      <div class="mt-8 grid items-center gap-8 lg:grid-cols-[1.1fr_1fr] lg:gap-16">
+        <ol class="min-w-0 list-decimal space-y-6 pl-5 text-ink-2 marker:font-mono marker:text-sm">
+          <li class="pl-2">
+            <h3>Install and open the provider manager</h3>
+            <pre data-theme="dark" class="mt-3 rounded-[var(--radius-md)] bg-terminal p-4 whitespace-pre-wrap text-ink [overflow-wrap:anywhere]"><code translate="no">go install github.com/ijaidev/gojent/codjent/cmd/codjent@latest
+codjent</code></pre>
+          </li>
+          <li class="pl-2">
+            <h3>Choose a model</h3>
+            <p class="mt-2">
+              Press <kbd>a</kbd> to pick a preset and enter your API key if required.
+              Open <strong>Models</strong> and press <kbd>Enter</kbd> on the model you
+              want as the default. Use <kbd>Space</kbd> to toggle other models.
+              Press <kbd>Esc</kbd> to return,
+              <kbd>Ctrl+S</kbd> to save, then <kbd>q</kbd> to quit.
+            </p>
+          </li>
+          <li class="pl-2">
+            <h3>Connect T3 Code</h3>
+            <p class="mt-2">
+              Add <code>codjent acp</code> as a Local ACP command.
+              If prompted separately, use <code>codjent</code> for the executable
+              and <code>acp</code> for the argument. You can also use
+              <a class="text-teal underline" href="#clients">another ACP v2 client</a>.
+            </p>
+          </li>
+          <li class="pl-2">
+            <h3>Send a prompt</h3>
+            <p class="mt-2">
+              Start a session in a project you trust. Choose your saved model and ask
+              “Which file should I read first to understand this project, and why?”
+              Look for file reads and a reply in the session.
+            </p>
+          </li>
+        </ol>
+
+        <figure data-theme="dark" data-pagefind-ignore class="overflow-hidden rounded-[var(--radius-lg)] border border-border-strong bg-terminal font-mono text-sm text-ink">
+          <figcaption class="flex flex-wrap justify-between gap-2 border-b border-border bg-surface px-5 py-3 text-ink-2">
+            <span class="text-ink">$ codjent</span>
+            <span>Example model picker</span>
+          </figcaption>
+          <fieldset class="p-5 sm:p-6">
+            <legend class="sr-only">Example default model</legend>
+            <div class="text-ink-2">Providers / OpenAI (Responses) / <span class="text-teal">Models</span></div>
+            <div class="mt-5 mb-3 flex flex-wrap justify-between gap-2 border-b border-border pb-2">
+              <span>Model Catalog</span><span class="text-teal">★ Default</span>
+            </div>
+            {['gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-pro'].map((model, index) => (
+              <label class="flex cursor-pointer items-center gap-3 px-2 py-2 hover:bg-surface has-checked:bg-surface-2 has-focus-visible:outline has-focus-visible:outline-teal">
+                <input class="peer sr-only" type="radio" name="example-model" value={model} checked={index === 0} />
+                <span aria-hidden="true" class="text-ink-2 peer-checked:hidden">○</span>
+                <span aria-hidden="true" class="hidden text-teal peer-checked:inline">★</span>
+                <span translate="no">{model}</span>
+              </label>
+            ))}
+            <p class="mt-5 border-t border-border pt-4 font-sans text-base text-ink-2">
+              Select a row to change the default in this example. In the terminal,
+              use the arrow keys and press <kbd>Enter</kbd>.
+            </p>
+          </fieldset>
+        </figure>
+      </div>
+
+      <div class="mt-10 grid gap-8 border-t border-border pt-8 text-ink-2 lg:grid-cols-[1.1fr_1fr] lg:gap-16">
+        <div class="max-w-[68ch]">
+          <h3 id="clients">Other ACP v2 clients</h3>
+          <p class="mt-2">
+            On macOS, <a class="text-teal underline" href="https://docs.superqode.dev/advanced/acp-macos-protocols/">SuperQode</a>
+            lets you require ACP v2 for a project. For a terminal interface,
+            <a class="text-teal underline" href="https://phil65.github.io/acptui/">acptui</a>
+            can launch a local agent with <code>acptui run -- codjent acp</code>.
+          </p>
+        </div>
+        <div class="max-w-[68ch]">
+          <h3>Editor integrations</h3>
+          <p class="mt-2">
+            <a class="text-teal underline" href="https://zed.dev/docs/ai/external-agents#custom-agents">Zed</a>
+            and <a class="text-teal underline" href="https://www.jetbrains.com/help/ai-assistant/acp.html">JetBrains AI Assistant</a>
+            support custom ACP agents. Check that your installed version supports
+            ACP v2 before connecting Codjent.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid items-center gap-10 border-t border-border py-14 sm:py-20 lg:grid-cols-2 lg:gap-16">
+      <div class="max-w-[60ch]">
+        <h2 id="architecture">How a prompt reaches Gojent</h2>
+        <p class="mt-4 text-ink-2">
+          T3 Code sends your prompt to <code>codjent acp</code> over standard input.
+          Codjent loads the thread from SQLite and starts Gojent’s agent loop with
+          your selected model and the tools available in that workspace.
+        </p>
+        <p class="mt-4 text-ink-2">
+          As the loop runs, Codjent streams text, tool calls, and permission requests
+          back to the client. The terminal manager and the ACP process share a SQLite
+          database, so you can close the manager after setup.
+        </p>
+        <a class="mt-5 inline-block font-medium text-teal hover:underline" href={`${source}/app/runs.go`}>
+          Follow a run in Go <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+      <CodjentFlow />
+    </section>
+
+    <section class="border-t border-border py-14 sm:py-20">
+      <h2 id="implementation">Inside the implementation</h2>
+      <dl class="mt-5">
+        {highlights.map(({ title, detail, file }) => (
+          <div class="grid gap-2 border-b border-border py-5 lg:grid-cols-[1fr_3fr_1.25fr] lg:gap-8">
+            <dt class="font-display text-lg font-semibold">{title}</dt>
+            <dd class="max-w-[68ch] text-ink-2">{detail}</dd>
+            <dd class="lg:text-right">
+              <a class="font-mono text-sm text-teal hover:underline" href={`${source}/${file}`} translate="no">
+                {file} <span aria-hidden="true">↗</span>
+              </a>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <a class="mt-7 inline-block font-medium text-teal hover:underline" href="/docs/modules/codjent">
+        Read the Codjent module reference <span aria-hidden="true">→</span>
+      </a>
+    </section>
+  </main>
+</BaseLayout>
+
+<style>
+  h2 {
+    font-size: clamp(1.5rem, 2.5vw, 2rem);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+
+  h3 {
+    font-size: 1.125rem;
+    font-weight: 600;
+  }
+
+  kbd {
+    padding: 0.1rem 0.3rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background-color: var(--color-surface);
+    color: var(--color-ink);
+    white-space: nowrap;
+  }
+</style>

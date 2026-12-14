@@ -221,3 +221,25 @@ func TestRequest_ValidatePromptCache(t *testing.T) {
 		t.Errorf("prompt_cache = %v", pc)
 	}
 }
+
+func TestResponseFormat_CloneIsolatesSchemaBranches(t *testing.T) {
+	enum := []any{1, 2}
+	required := []string{"count"}
+	branch := map[string]any{"type": "integer", "enum": enum}
+	format := &llm.ResponseFormat{Type: llm.ResponseFormatJSONSchema, Schema: map[string]any{
+		"required": required,
+		"properties": map[string]any{"count": map[string]any{
+			"anyOf": []any{branch, map[string]any{"type": "null"}},
+		}},
+	}}
+	clone := format.Clone()
+	clone.Schema["required"].([]string)[0] = "other"
+	properties := clone.Schema["properties"].(map[string]any)
+	branches := properties["count"].(map[string]any)["anyOf"].([]any)
+	first := branches[0].(map[string]any)
+	first["type"] = "number"
+	first["enum"].([]any)[0] = 3
+	if required[0] != "count" || branch["type"] != "integer" || enum[0] != 1 {
+		t.Errorf("clone modified original schema: %v", format.Schema)
+	}
+}

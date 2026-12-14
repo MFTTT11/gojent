@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/ijaidev/gojent/core/agent"
@@ -85,5 +86,61 @@ func TestPolicyChain_ErrorDenies(t *testing.T) {
 	}
 	if decision != agent.Deny {
 		t.Errorf("decision = %v, want Deny", decision)
+	}
+}
+
+func TestPolicyChain_HookOrder(t *testing.T) {
+	var calls []string
+	hooks := func(name string) agent.Hooks {
+		return agent.Hooks{
+			OnBeforeModel: func(context.Context, *agent.ModelRequest) error {
+				calls = append(calls, "before model "+name)
+				return nil
+			},
+			OnAfterModel: func(context.Context, *agent.ModelResult) {
+				calls = append(calls, "after model "+name)
+			},
+			OnBeforeTool: func(context.Context, *agent.ToolRequest) (agent.Decision, error) {
+				calls = append(calls, "before tool "+name)
+				return agent.Allow, nil
+			},
+			OnAfterTool: func(context.Context, *agent.ToolResult) {
+				calls = append(calls, "after tool "+name)
+			},
+		}
+	}
+	chain := agent.PolicyChain{hooks("outer"), nil, hooks("inner")}
+	if err := chain.BeforeModel(t.Context(), &agent.ModelRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chain.AfterModel(t.Context(), &agent.ModelResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chain.BeforeTool(t.Context(), &agent.ToolRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chain.AfterTool(t.Context(), &agent.ToolResult{}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"before model outer", "before model inner", "after model inner", "after model outer",
+		"before tool outer", "before tool inner", "after tool inner", "after tool outer",
+	}
+	if !slices.Equal(calls, want) {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+func TestPolicyChain_BeforeModelStopsOnError(t *testing.T) {
+	blocked := errors.New("blocked")
+	chain := agent.PolicyChain{
+		agent.Hooks{OnBeforeModel: func(context.Context, *agent.ModelRequest) error { return blocked }},
+		agent.Hooks{OnBeforeModel: func(context.Context, *agent.ModelRequest) error {
+			t.Error("policy ran after a previous policy blocked the request")
+			return nil
+		}},
+	}
+	if err := chain.BeforeModel(t.Context(), &agent.ModelRequest{}); !errors.Is(err, blocked) {
+		t.Errorf("BeforeModel = %v, want blocked", err)
 	}
 }

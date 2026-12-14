@@ -1,0 +1,65 @@
+<figure
+  data-theme="dark"
+  data-pagefind-ignore
+  class="overflow-hidden rounded-[var(--radius-lg)] border border-border-strong bg-terminal text-ink"
+>
+  <figcaption class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-5 py-3 text-sm">
+    <span class="font-medium">T3 Code · sample session</span>
+    <code class="text-xs text-ink-2" translate="no">codjent acp</code>
+  </figcaption>
+  <div class="p-5 sm:p-6">
+    <p><span class="mr-3 font-medium text-teal">You</span>Fix the typo in the README heading.</p>
+    <div class="my-5 border-l border-border-strong pl-4 font-mono text-sm" translate="no">
+      <div class="flex flex-wrap gap-x-4 py-1 text-ink-2">
+        <span>read_file</span><span>README.md</span>
+      </div>
+      <div class="flex flex-wrap gap-x-4 py-1">
+        <span>edit_file</span><span>README.md</span>
+      </div>
+      <div class="mt-2 border-y border-border py-3">
+        <div class="text-ink-2">− # Getting statred</div>
+        <div class="text-teal">+ # Getting started</div>
+      </div>
+    </div>
+    <p id="edit-status" role="status" class="text-amber">Allow Codjent to edit README.md?</p>
+    <div id="edit-controls" class="mt-4 flex flex-wrap gap-3 text-sm font-medium" hidden>
+      <button type="button" class="cursor-pointer rounded-[var(--radius-md)] bg-teal px-4 py-2 text-canvas hover:bg-teal-bright">
+        Allow once
+      </button>
+      <button type="button" class="cursor-pointer rounded-[var(--radius-md)] border border-border-strong px-4 py-2 hover:bg-surface-2">
+        Reject
+      </button>
+    </div>
+    <button id="edit-reset" type="button" hidden class="mt-4 cursor-pointer rounded-[var(--radius-md)] border border-border-strong px-4 py-2 text-sm font-medium hover:bg-surface-2">
+      Try again
+    </button>
+    <noscript><p class="mt-2 text-ink-2">Allow once applies the edit. Reject leaves the file unchanged.</p></noscript>
+  </div>
+</figure>
+
+<script>
+  const controls = document.querySelector<HTMLElement>('#edit-controls')!;
+  const [allow, reject] = controls.querySelectorAll('button');
+  const reset = document.querySelector<HTMLButtonElement>('#edit-reset')!;
+  const status = document.querySelector<HTMLElement>('#edit-status')!;
+  const question = status.textContent;
+  controls.hidden = false;
+
+  function decide(message: string) {
+    status.textContent = message;
+    status.classList.remove('text-amber');
+    controls.hidden = true;
+    reset.hidden = false;
+    reset.focus();
+  }
+
+  allow.addEventListener('click', () => decide('Edit applied. The heading now reads “Getting started”.'));
+  reject.addEventListener('click', () => decide('Edit rejected. README.md is unchanged.'));
+  reset.addEventListener('click', () => {
+    status.textContent = question;
+    status.classList.add('text-amber');
+    reset.hidden = true;
+    controls.hidden = false;
+    allow.focus();
+  });
+</script>

@@ -1,0 +1,62 @@
+<figure class="text-center" aria-label="T3 Code communicates with Codjent over ACP. Codjent coordinates the Gojent loop, tools, and SQLite.">
+  <div class="mx-auto w-fit rounded-[var(--radius-md)] border border-border-strong bg-surface px-6 py-2 font-medium">
+    T3 Code
+  </div>
+  <div class="protocol py-3 font-mono text-xs text-ink-2">
+    <span class="bg-canvas px-2 py-1">ACP v2 · stdio</span>
+  </div>
+  <div class="mx-auto w-fit rounded-[var(--radius-md)] border border-teal bg-surface px-6 py-3">
+    <code class="font-semibold text-teal" translate="no">codjent acp</code>
+    <div class="text-sm text-ink-2">Sessions and approvals</div>
+  </div>
+  <ul class="branches relative grid grid-cols-3 pt-8">
+    {[
+      ['Gojent', 'Agent loop'],
+      ['Tools', 'Files and MCP'],
+      ['SQLite', 'Thread history'],
+    ].map(([label, detail]) => (
+      <li class="relative mx-1 flex flex-col rounded-[var(--radius-md)] border border-border-strong bg-surface px-1 py-3 sm:mx-2">
+        <span class="font-medium">{label}</span>
+        <span class="text-sm text-ink-2">{detail}</span>
+      </li>
+    ))}
+  </ul>
+</figure>
+
+<style>
+  .protocol {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .protocol::before,
+  .branches::before,
+  li::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    border-left: 1px solid var(--color-border-strong);
+  }
+
+  .protocol::before {
+    inset-block: 0;
+    z-index: -1;
+  }
+
+  .branches::before {
+    top: 0;
+    height: 2rem;
+  }
+
+  .branches::after {
+    content: '';
+    position: absolute;
+    inset: 1rem calc(100% / 6) auto;
+    border-top: 1px solid var(--color-border-strong);
+  }
+
+  li::before {
+    bottom: 100%;
+    height: calc(1rem + 1px);
+  }
+</style>

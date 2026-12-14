@@ -111,6 +111,9 @@ jobs:
   test:
     name: Unit tests
     runs-on: ubuntu-latest
+    outputs:
+      coverage: ${{ steps.core.outputs.coverage }}
+      coverage-color: ${{ steps.core.outcome == 'success' && 'brightgreen' || 'red' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -127,11 +130,56 @@ jobs:
       - name: Run unit tests
         run: just test
 
+      - name: Check core statement coverage
+        id: core
+        run: just core-coverage
+
       - name: Test repository scripts
         run: just scripts-test
 
       - name: Validate changelogs and pending releases
         run: just release-check
+
+  coverage-badge:
+    name: Publish core coverage badge
+    needs: test
+    # Publish measured regressions too, but never give pull requests write access.
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.test.outputs.coverage != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Badge publishing must not block releases.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Update the Shields endpoint when coverage changes
+        env:
+          COVERAGE: ${{ needs.test.outputs.coverage }}
+          COLOR: ${{ needs.test.outputs.coverage-color }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded main commit."
+            exit 0
+          fi
+          if git show-ref --verify --quiet refs/remotes/origin/coverage-badges; then
+            git switch --track origin/coverage-badges
+          else
+            git switch --orphan coverage-badges
+          fi
+          jq -n --arg coverage "$COVERAGE" --arg color "$COLOR" '{
+            schemaVersion: 1, label: "core coverage", message: $coverage, color: $color
+          }' > core.json
+          git add core.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update core coverage to $COVERAGE"
+          git push origin HEAD:refs/heads/coverage-badges
 
   postgres-store-integration:
     name: stores/postgres integration

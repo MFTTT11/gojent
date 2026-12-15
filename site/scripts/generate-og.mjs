@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,167 +42,10 @@ function findChromeBinary() {
   );
 }
 
-// Deterministic Ghostty-density SDF ASCII renderer matching HeroAscii.astro (A1 "00-Go Visor" mascot)
-function buildAsciiScript() {
-  return `
-    (() => {
-      const canvas = document.getElementById('mascot');
-      const ctx = canvas.getContext('2d');
-      const W = 480;
-      const H = 390;
-      const DPR = 2;
-      canvas.width = W * DPR;
-      canvas.height = H * DPR;
-      ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-
-      const COLS = 66;
-      const ROWS = 30;
-      const CHAR_RATIO = 0.59;
-      const SCALE_X = (COLS * CHAR_RATIO) / ROWS;
-
-      function sdCircle(x, y, cx, cy, r) {
-        return Math.hypot(x - cx, y - cy) - r;
-      }
-
-      function sdRoundedBox(x, y, cx, cy, hx, hy, r) {
-        const qx = Math.abs(x - cx) - hx + r;
-        const qy = Math.abs(y - cy) - hy + r;
-        return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
-      }
-
-      function sdHead(x, y) {
-        const topDome = sdCircle(x * 0.92, (y + 0.08) * 1.14, 0, 0, 0.51);
-        const lowerBox = sdRoundedBox(x, y - 0.16, 0, 0, 0.52, 0.41, 0.24);
-        const k = 0.12;
-        const h = Math.max(k - Math.abs(topDome - lowerBox), 0) / k;
-        return Math.min(topDome, lowerBox) - h * h * k * 0.25;
-      }
-
-      function sdMascot(x, y) {
-        const head = sdHead(x, y);
-        const leftEar = sdCircle(x, y, -0.42, -0.45, 0.185);
-        const rightEar = sdCircle(x, y, 0.42, -0.45, 0.185);
-        return Math.min(head, leftEar, rightEar);
-      }
-
-      const AURA_STRONG = ['+', '=', '*', '=', '+', 'x', ':', '='];
-      const AURA_SOFT = ['+', ':', '~', '-', '·', '+', ':', '-'];
-
-      function render() {
-        ctx.clearRect(0, 0, W, H);
-        const cellW = W / COLS;
-        const cellH = H / ROWS;
-        const fontSize = Math.min(cellH * 0.96, (cellW / CHAR_RATIO) * 0.96);
-        const gridW = cellW * COLS;
-        const gridH = cellH * ROWS;
-        const offsetX = (W - gridW) / 2;
-        const offsetY = (H - gridH) / 2;
-
-        ctx.font = '600 ' + fontSize.toFixed(2) + 'px "JetBrains Mono", ui-monospace, Menlo, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-
-        for (let row = 0; row < ROWS; row++) {
-          const y = ((row + 0.5) / ROWS) * 2 - 1;
-          const py = offsetY + (row + 0.5) * cellH;
-          for (let col = 0; col < COLS; col++) {
-            const x = (((col + 0.5) / COLS) * 2 - 1) * SCALE_X;
-            const px = offsetX + (col + 0.5) * cellW;
-
-            const d = sdMascot(x, y);
-            const innerEarD = Math.min(
-              sdCircle(x, y, -0.42, -0.45, 0.082),
-              sdCircle(x, y, 0.42, -0.45, 0.082)
-            );
-            const frameL = sdRoundedBox(x, y, -0.245, -0.06, 0.205, 0.145, 0.055);
-            const frameR = sdRoundedBox(x, y, 0.245, -0.06, 0.205, 0.145, 0.055);
-            const bridge = sdRoundedBox(x, y, 0, -0.07, 0.085, 0.042, 0.02);
-            const frameD = Math.min(frameL, frameR, bridge);
-            const noseD = sdRoundedBox(x, y, 0, 0.22, 0.105, 0.052, 0.042);
-            const toothD = Math.min(
-              sdRoundedBox(x, y, -0.062, 0.365, 0.032, 0.06, 0.012),
-              sdRoundedBox(x, y, 0.062, 0.365, 0.032, 0.06, 0.012)
-            );
-            const lensL = sdRoundedBox(x, y, -0.245, -0.06, 0.125, 0.064, 0.028);
-            const lensR = sdRoundedBox(x, y, 0.245, -0.06, 0.125, 0.064, 0.028);
-
-            let ch = '';
-            let color = '#eef3f8';
-            let alpha = 1;
-
-            if (lensL < 0 || lensR < 0) {
-              const localX = lensL < 0 ? x + 0.245 : x - 0.245;
-              const diag = localX + (y + 0.06) * 0.72 + 0.045;
-              const isGlint = Math.abs(diag) < 0.042;
-              if (isGlint) {
-                ch = '/';
-                color = '#ccfbf1';
-              } else {
-                ch = lensL < -0.024 || lensR < -0.024 ? '#' : '=';
-                color = '#2dd4bf';
-              }
-            } else if (frameD < 0 || innerEarD < 0 || noseD < 0) {
-              continue;
-            } else if (toothD < 0) {
-              ch = toothD < -0.014 ? '@' : '#';
-              color = '#7b8c9f';
-            } else if (d < 0) {
-              const edgeDist = Math.min(-d, frameD, innerEarD, noseD);
-              if (edgeDist > 0.062) {
-                ch = '$';
-                color = '#eef3f8';
-              } else if (edgeDist > 0.032) {
-                ch = '@';
-                color = '#eef3f8';
-              } else if (edgeDist > 0.012) {
-                ch = '%';
-                color = '#a9b6c5';
-              } else {
-                ch = '·';
-                color = '#6c7c8e';
-              }
-            } else {
-              const angle = Math.atan2(y, x);
-              const wave = Math.sin(angle * 4 - 0.35) * 0.014;
-              const ringDist = Math.abs(d - (0.145 + wave));
-              const outerShimmer = Math.abs(d - (0.235 - wave));
-
-              if (ringDist < 0.045) {
-                const idx = Math.abs(Math.floor((angle * 4 + col * 0.35 + row * 0.35 + 100) * 1.4));
-                ch = AURA_STRONG[idx % AURA_STRONG.length];
-                color = '#2dd4bf';
-                alpha = 0.7;
-              } else if (outerShimmer < 0.024) {
-                const pulseMask = Math.sin(angle * 6 + 0.5);
-                if (pulseMask > -0.1) {
-                  const idx = Math.abs(Math.floor((angle * 3 + col * 0.25 + 100) * 1.2));
-                  ch = AURA_SOFT[idx % AURA_SOFT.length];
-                  color = '#148f82';
-                  alpha = 0.48;
-                }
-              }
-            }
-
-            if (!ch) continue;
-            ctx.globalAlpha = alpha;
-            ctx.fillStyle = color;
-            ctx.fillText(ch, px, py);
-          }
-        }
-        ctx.globalAlpha = 1;
-      }
-
-      if (document.fonts && document.fonts.ready) {
-        document.fonts.ready.then(render);
-      } else {
-        render();
-      }
-    })();
-  `;
-}
-
 function buildHtml() {
   const logoSvg = renderLogoSvg(40).trim();
+  // Chrome opens a temporary file, so embed the same ES module the homepage uses.
+  const jent = readFileSync(new URL('../src/components/jent/jent.js', import.meta.url), 'base64');
 
   return `<!doctype html>
 <html lang="en">
@@ -235,9 +78,6 @@ function buildHtml() {
       position: relative;
       width: ${WIDTH}px;
       height: ${HEIGHT}px;
-      background:
-        radial-gradient(640px 520px at 78% 45%, rgba(45, 212, 191, 0.068) 0%, rgba(11, 14, 18, 0) 68%),
-        #0b0e12;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -425,7 +265,17 @@ function buildHtml() {
       </span>
     </div>
   </div>
-  <script>${buildAsciiScript()}</script>
+  <script type="module">
+    import { drawJent, gestures } from 'data:text/javascript;base64,${jent}';
+
+    const canvas = document.getElementById('mascot');
+    const ctx = canvas.getContext('2d');
+    ctx.scale(2, 2);
+    drawJent(ctx, {
+      cx: 238, cy: 167, size: 316, theme: 'dark', autoIdle: false, shadow: false,
+      ...gestures.wave()(0.32),
+    });
+  </script>
 </body>
 </html>`;
 }

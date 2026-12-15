@@ -26,9 +26,8 @@ import badge from './jent/jent.svg?url';
 
 <style>
   button { touch-action: pan-y pinch-zoom; }
-  button span::after { content: 'Click or drag to play'; }
   @media (pointer: coarse) {
-    button span::after { content: 'Tap or swipe to play'; }
+    button:not([data-played]) span::after { content: 'Tap or swipe to play'; }
   }
   button:focus-visible span::after { content: 'Press Enter or Space to play'; }
 </style>
@@ -56,6 +55,7 @@ import badge from './jent/jent.svg?url';
   }
 
   const reactions = [celebrate, gestures.peek(), spin(1), gestures.think(), gestures.wave()];
+  const playedKey = 'gojent-jent-played';
 
   class HeroJent extends HTMLElement {
     private dispose?: () => void;
@@ -75,6 +75,21 @@ import badge from './jent/jent.svg?url';
 
       const events = new AbortController();
       const { signal } = events;
+      try {
+        if (sessionStorage.getItem(playedKey)) button.dataset.played = '';
+      } catch {
+        // Storage may be blocked. The hint still dismisses on this page.
+      }
+      const dismissTouchHint = () => {
+        if (button.hasAttribute('data-played') || !matchMedia('(pointer: coarse)').matches) return;
+        button.dataset.played = '';
+        try {
+          sessionStorage.setItem(playedKey, '1');
+        } catch {
+          // Keep the in-page dismissal when storage is unavailable.
+        }
+      };
+
       const motion = matchMedia('(prefers-reduced-motion: reduce)');
       const updateMotion = () => {
         button.hidden = motion.matches;
@@ -101,6 +116,7 @@ import badge from './jent/jent.svg?url';
         start = undefined;
         if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(dy)) {
           swiped = true;
+          dismissTouchHint();
           jent.play(spin(Math.sign(dx)));
         }
       }, { signal });
@@ -108,6 +124,7 @@ import badge from './jent/jent.svg?url';
       button.addEventListener('click', (event) => {
         // A drag can also dispatch a click. Keyboard activation has no click count.
         if (swiped && event.detail > 0) return;
+        dismissTouchHint();
         jent.play(reactions[next]);
         next = (next + 1) % reactions.length;
       }, { signal });

@@ -1,0 +1,147 @@
+---
+import badge from './jent/jent.svg?url';
+---
+
+<hero-jent class="relative mx-auto block max-w-[37.5rem] pb-3">
+  <div class="grid aspect-[64/52] place-items-center">
+    <img src={badge} alt="Jent, the Gojent visor gopher" width="160" height="160" />
+    <canvas
+      hidden
+      width="600"
+      height="488"
+      role="img"
+      aria-label="Jent, the Gojent visor gopher"
+      class="h-full w-full"
+    ></canvas>
+  </div>
+  <button
+    hidden
+    type="button"
+    aria-label="Play with Jent"
+    class="absolute inset-0 cursor-pointer select-none font-mono text-sm text-ink-2 hover:text-teal"
+  >
+    <span class="absolute inset-x-0 bottom-0" aria-hidden="true"></span>
+  </button>
+</hero-jent>
+
+<style>
+  button { touch-action: pan-y pinch-zoom; }
+  @media (pointer: coarse) {
+    button:not([data-played]) span::after { content: 'Tap or swipe to play'; }
+  }
+  button:focus-visible span::after { content: 'Press Enter or Space to play'; }
+</style>
+
+<script>
+  import { createJent, gestures } from './jent/jent.js';
+
+  // Keep the jump within the hero's headroom, including the raised ears.
+  const cheer = gestures.celebrate();
+  function celebrate(seconds: number) {
+    const pose = cheer(seconds);
+    return pose && { ...pose, hop: (pose.hop ?? 0) * 0.35 };
+  }
+
+  const turn = gestures.turn();
+  function spin(direction: number) {
+    return (seconds: number) => {
+      const pose = turn(seconds * 1.6);
+      return pose && {
+        ...pose,
+        yaw: direction * (pose.yaw ?? 0),
+        lookX: direction * (pose.lookX ?? 0),
+      };
+    };
+  }
+
+  const reactions = [celebrate, gestures.peek(), spin(1), gestures.think(), gestures.wave()];
+  const playedKey = 'gojent-jent-played';
+
+  class HeroJent extends HTMLElement {
+    private dispose?: () => void;
+
+    connectedCallback() {
+      const canvas = this.querySelector('canvas');
+      const button = this.querySelector('button');
+      const fallback = this.querySelector('img');
+      if (!canvas || !button || !fallback || !canvas.getContext('2d')) return;
+
+      const jent = createJent(canvas, {
+        pointerTarget: this.closest('section') ?? button,
+        pose: { shadow: false },
+      });
+      canvas.hidden = false;
+      fallback.hidden = true;
+
+      const events = new AbortController();
+      const { signal } = events;
+      try {
+        if (sessionStorage.getItem(playedKey)) button.dataset.played = '';
+      } catch {
+        // Storage may be blocked. The hint still dismisses on this page.
+      }
+      const dismissTouchHint = () => {
+        if (button.hasAttribute('data-played') || !matchMedia('(pointer: coarse)').matches) return;
+        button.dataset.played = '';
+        try {
+          sessionStorage.setItem(playedKey, '1');
+        } catch {
+          // Keep the in-page dismissal when storage is unavailable.
+        }
+      };
+
+      const motion = matchMedia('(prefers-reduced-motion: reduce)');
+      const updateMotion = () => {
+        button.hidden = motion.matches;
+      };
+      updateMotion();
+      motion.addEventListener('change', updateMotion, { signal });
+
+      let next = 0;
+      let start: PointerEvent | undefined;
+      let swiped = false;
+      button.addEventListener('pointerenter', (event) => {
+        if (event.pointerType === 'mouse' && !event.buttons) jent.play(gestures.wave());
+      }, { signal });
+      button.addEventListener('pointerdown', (event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        start = event;
+        swiped = false;
+        button.setPointerCapture(event.pointerId);
+      }, { signal });
+      button.addEventListener('pointerup', (event) => {
+        if (start?.pointerId !== event.pointerId) return;
+        const dx = event.clientX - start.clientX;
+        const dy = event.clientY - start.clientY;
+        start = undefined;
+        if (Math.abs(dx) >= 32 && Math.abs(dx) > Math.abs(dy)) {
+          swiped = true;
+          dismissTouchHint();
+          jent.play(spin(Math.sign(dx)));
+        }
+      }, { signal });
+      button.addEventListener('pointercancel', () => { start = undefined; }, { signal });
+      button.addEventListener('click', (event) => {
+        // A drag can also dispatch a click. Keyboard activation has no click count.
+        if (swiped && event.detail > 0) return;
+        dismissTouchHint();
+        jent.play(reactions[next]);
+        next = (next + 1) % reactions.length;
+      }, { signal });
+
+      this.dispose = () => {
+        events.abort();
+        jent.destroy();
+        button.hidden = true;
+        canvas.hidden = true;
+        fallback.hidden = false;
+      };
+    }
+
+    disconnectedCallback() {
+      this.dispose?.();
+    }
+  }
+
+  customElements.define('hero-jent', HeroJent);
+</script>

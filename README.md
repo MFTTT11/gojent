@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/ijaidev/gojent.svg)](https://pkg.go.dev/github.com/ijaidev/gojent)
 [![CI](https://github.com/ijaidev/gojent/actions/workflows/ci.yml/badge.svg)](https://github.com/ijaidev/gojent/actions/workflows/ci.yml)
-[![Core statement coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fijaidev%2Fgojent%2Fcoverage-badges%2Fcore.json)](https://github.com/ijaidev/gojent/actions/workflows/ci.yml?query=branch%3Amain)
+[![Root module coverage](https://codecov.io/gh/ijaidev/gojent/branch/main/graph/badge.svg?flag=root)](https://app.codecov.io/gh/ijaidev/gojent "Root module coverage")
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 **Gojent is a small, strongly typed AI agent runtime for Go (Golang).** One
@@ -18,7 +18,7 @@ Run the [example](examples/mock/tool_agent/main.go) from the repository root wit
 `go run ./examples/mock/tool_agent`. No API key is needed.
 
 - **Small core.** Four packages: `agent`, `llm`, `tool`, and `session`.
-  Zero third-party dependencies in the root module.
+  Zero third-party dependencies in the root module. [![Core coverage](https://codecov.io/gh/ijaidev/gojent/branch/main/graph/badge.svg?flag=core)](https://app.codecov.io/gh/ijaidev/gojent/tree/main/core)
 - **Typed tools.** Tool input and output are Go types. JSON Schema is generated
   and validated before your handler runs.
 - **Streaming first.** `Generate` and `Stream` are adapters over the same loop.

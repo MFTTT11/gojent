@@ -919,3 +919,41 @@ func TestManagedSubagentAccumulatesCacheWriteTokens(t *testing.T) {
 		t.Fatalf("cumulative usage = %+v, want %+v", snap2.Usage, want)
 	}
 }
+
+func TestManagerWorkspaceSelection(t *testing.T) {
+	m, err := NewManager(ManagerConfig{Profiles: []Profile{{Name: "worker", Workspace: WorkspaceWorktree}}, Dynamic: &DynamicConfig{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.Close(t.Context()) }()
+	if _, err := m.Define(t.Context(), DefineInput{Name: "reader", Instructions: "Read files."}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name            string
+		requested, want WorkspaceMode
+	}{
+		{" worker ", "", WorkspaceWorktree},
+		{"worker", WorkspaceInherit, WorkspaceInherit},
+		{"reader", "", WorkspaceInherit},
+		{"missing", WorkspaceInherit, ""},
+		{"worker", "unknown", ""},
+		{" ", "", ""},
+	} {
+		if got, ok := m.EffectiveWorkspace(tc.name, tc.requested); got != tc.want || ok != (tc.want != "") {
+			t.Errorf("EffectiveWorkspace(%q,%q) = %q,%t, want %q", tc.name, tc.requested, got, ok, tc.want)
+		}
+	}
+}
+
+func TestManagerRejectsNegativeLimits(t *testing.T) {
+	for _, cfg := range []ManagerConfig{
+		{MaxConcurrent: -1}, {MaxTotalSpawns: -1}, {MaxDepth: -1},
+		{MaxWait: -1}, {MaxLifetime: -1}, {DefaultForegroundWait: -1},
+		{MaxFinished: -1}, {MaxQueuedTurns: -1}, {Dynamic: &DynamicConfig{MaxProfiles: -1}},
+	} {
+		if _, err := NewManager(cfg); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("NewManager(%+v) returned %v", cfg, err)
+		}
+	}
+}

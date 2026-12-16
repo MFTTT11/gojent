@@ -301,3 +301,51 @@ func joinFailures(failures []compileFailure) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+func TestPrepareSourcePreservesGroupedImportsAndLineNumbers(t *testing.T) {
+	code := `
+ // Keep the alias.
+ import (
+     out "fmt"
+ )
+
+ // Print a message.
+ out.Println(strings.TrimSpace(" demo "))`
+	source, mapping, isTest := prepareSource(code)
+	if isTest || !strings.Contains(source, `out "fmt"`) || !strings.Contains(source, `"strings"`) || strings.Count(source, `"fmt"`) != 1 {
+		t.Fatalf("unexpected generated snippet:\n%s", source)
+	}
+	for i, line := range strings.Split(source, "\n") {
+		if strings.Contains(line, "out.Println") {
+			if mapping[i+1] != 8 {
+				t.Errorf("call maps to line %d, want 8", mapping[i+1])
+			}
+			return
+		}
+	}
+	t.Fatal("generated snippet dropped the call")
+}
+
+func TestDetectMissingImportsRespectsLocalNames(t *testing.T) {
+	src := `package snippet
+type item struct { Name string }
+func (agent item) render(tool []item) (result string) {
+	var session item
+	for _, llm := range tool {
+		fn := func(http item) string { return http.Name }
+		result += fmt.Sprint(agent.Name, llm.Name, fn(session))
+	}
+	return
+}`
+	if got := detectMissingImports(src); len(got) != 1 || got[0] != "fmt" {
+		t.Errorf("missing imports = %v, want only fmt", got)
+	}
+}
+
+func TestSplitLeadingImportsKeepsStandaloneComments(t *testing.T) {
+	for _, code := range []string{"// Just a comment\n", "// Keep with body\n\nfmt.Println(1)"} {
+		if imports, body := splitLeadingImports(code); imports != "" || body != code {
+			t.Errorf("imports %q, body %q, want unchanged %q", imports, body, code)
+		}
+	}
+}

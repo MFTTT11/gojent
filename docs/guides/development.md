@@ -21,6 +21,8 @@ Run root recipes to check the entire workspace, or target a single module with `
 
 ```bash
 just test            # unit tests with -race across all modules
+just core-coverage   # check 80% statement coverage for ./core/...
+just root-coverage   # check 85% statement coverage across the root module
 just vet             # go vet across all modules
 just build           # go build across all modules
 just lint            # golangci-lint across all modules
@@ -28,8 +30,12 @@ just arch-check      # verify root stdlib-only and one-way module boundaries
 just release-check   # validate module changelogs and pending release metadata
 just doc-check       # compile all Go snippets in docs/ and README.md
 just tidy            # go mod tidy across all modules
-just check           # fmt-check, tidy-check, vet, build, lint, arch-check, release-check, test, scripts-test
+just check           # fmt-check, tidy-check, vet, build, lint, arch-check, release-check, test, coverage, scripts-test
 ```
+
+The coverage recipes write `core.out` and `root.out`. Use `go tool cover -html=root.out` to inspect uncovered lines locally. The core profile measures each core package with its own tests. The root profile counts a statement as covered when any root-module test exercises it, including tests in other packages. It includes examples and repository scripts and excludes independently versioned child modules.
+
+CI checks both Go statement percentages before rounding. For pushes to `main` and same-repository pull requests, CI uploads the profiles to [Codecov](https://app.codecov.io/gh/ijaidev/gojent) under the `core` and `root` flags. Codecov reports line coverage, so its percentages can differ from Go's statement coverage.
 
 Run a single module's test suite during focused work:
 

@@ -1,0 +1,42 @@
+name: Bug report
+description: Report something that behaves differently from what you expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Omit API keys, real prompts, customer data, local paths, and full logs.
+        [Report security vulnerabilities privately](https://github.com/ijaidev/gojent/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Affected module and version
+      description: Include the tag or commit if you know it. For the website, share the page URL.
+      placeholder: "e.g. core/agent at v0.5.0"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can we reproduce it?
+      description: Give the shortest steps or a small example. Use mockllm and made-up data where possible.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: A short, redacted error message can help.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the Go version, operating system, or provider if relevant.

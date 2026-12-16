@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question
+    url: https://github.com/ijaidev/gojent/discussions/categories/q-a
+    about: Get help with setup, usage, or troubleshooting in Discussions.
+  - name: Explore an idea
+    url: https://github.com/ijaidev/gojent/discussions/categories/ideas
+    about: Talk through a proposal before filing a feature request.
+  - name: Report a security vulnerability privately
+    url: https://github.com/ijaidev/gojent/security/advisories/new
+    about: Share sensitive details privately with the maintainers.

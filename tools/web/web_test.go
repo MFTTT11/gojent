@@ -3,6 +3,7 @@ package web_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -91,5 +92,85 @@ func TestWebSearchTool_Mock(t *testing.T) {
 	}
 	if res.Results[0].Title != "Gojent Docs" {
 		t.Errorf("unexpected first result: %+v", res.Results[0])
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestTavilySearch(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		status        int
+		body, wantErr string
+	}{
+		{"success", 200, `{"results":[{"title":"Go","url":"https://go.dev","content":"Docs"}]}`, ""},
+		{"rate limit", 429, "", "status 429"},
+		{"malformed", 200, "{", "unexpected EOF"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				defer func() { _ = r.Body.Close() }()
+				if r.Method != http.MethodPost || r.URL.String() != "https://api.tavily.com/search" || r.Header.Get("Content-Type") != "application/json" {
+					t.Fatalf("unexpected request %s %s, headers %v", r.Method, r.URL, r.Header)
+				}
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Fatal(err)
+				}
+				if payload["query"] != "Go" || payload["max_results"] != float64(5) || payload["api_key"] != "test" || payload["include_answer"] != false || payload["search_depth"] != "basic" {
+					t.Errorf("unexpected payload %v", payload)
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			search, err := web.NewWebSearchTool(&web.TavilySearchProvider{APIKey: "test", Client: client})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := search.Execute(t.Context(), tool.Call{Arguments: json.RawMessage(`{"query":"Go"}`)})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := result.Data.(web.SearchOutput)
+			if got.Query != "Go" || got.Total != 1 || len(got.Results) != 1 || got.Results[0] != (web.SearchResult{Title: "Go", URL: "https://go.dev", Snippet: "Docs"}) {
+				t.Fatalf("unexpected search output %+v", got)
+			}
+		})
+	}
+}
+
+func TestFetchBoundsAndHeaders(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Source") != "demo" || r.Header.Get("Accept") != "text/plain" {
+			t.Errorf("headers: %v", r.Header)
+		}
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = io.WriteString(w, "abcdefgh")
+	}))
+	defer server.Close()
+	fetch, err := web.NewWebFetchTool(web.FetchConfig{Client: server.Client(), MaxBytes: 4, DefaultHeader: map[string]string{"X-Source": "demo", "Accept": "application/json"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := json.Marshal(web.FetchInput{URL: server.URL, TimeoutSeconds: 5, Headers: map[string]string{"Accept": "text/plain"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := fetch.Execute(t.Context(), tool.Call{Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := result.Data.(web.FetchOutput)
+	if got.Content != "abcd" || got.StatusCode != http.StatusPartialContent || got.URL != server.URL {
+		t.Errorf("unexpected response %+v", got)
 	}
 }

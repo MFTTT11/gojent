@@ -487,9 +487,40 @@ func TestManager_CloseStopsProcesses(t *testing.T) {
 	}
 }
 
+func TestManagerRejectsInvalidStarts(t *testing.T) {
+	m := newTestManager(t, exec.ManagerConfig{MaxProcesses: 1})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := m.Start(ctx, exec.Spec{Command: "true"}); !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled start: %v", err)
+	}
+	for _, spec := range []exec.Spec{{Command: "   "}, {Command: "true", Kind: "invalid"}, {Command: "true", MaxRuntime: -1}} {
+		if _, err := m.Start(t.Context(), spec); err == nil {
+			t.Errorf("accepted %+v", spec)
+		}
+	}
+	if len(m.List()) != 0 {
+		t.Fatal("invalid start left a tracked process")
+	}
+}
+
 func TestManager_UnknownProcess(t *testing.T) {
 	m := newTestManager(t, exec.ManagerConfig{})
-	if _, err := m.Status("proc_missing"); !errors.Is(err, exec.ErrProcessNotFound) {
-		t.Fatalf("Status error = %v, want ErrProcessNotFound", err)
+	ctx := t.Context()
+	const id = "proc_missing"
+	_, statusErr := m.Status(id)
+	_, readErr := m.Read(ctx, id, 0, 0, 0)
+	_, tailErr := m.Tail(ctx, id, 0, 0, 0)
+	_, _, waitErr := m.Wait(ctx, id, 0)
+	_, streamsErr := m.Streams(id, 0)
+	_, promoteErr := m.Promote(id)
+	_, _, killErr := m.Kill(ctx, id, exec.SignalTerm, 0)
+	for name, err := range map[string]error{
+		"status": statusErr, "read": readErr, "tail": tailErr, "wait": waitErr,
+		"streams": streamsErr, "promote": promoteErr, "kill": killErr,
+	} {
+		if !errors.Is(err, exec.ErrProcessNotFound) {
+			t.Errorf("%s: got %v, want process not found", name, err)
+		}
 	}
 }

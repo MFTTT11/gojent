@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBoundedBuffer_ReadAndSnapshot(t *testing.T) {
@@ -86,5 +87,47 @@ func TestBoundedBuffer_UTF8Boundary(t *testing.T) {
 	snap := b.TailLines(1, 7)
 	if !strings.HasSuffix(snap.String(), "\u2603") {
 		t.Fatalf("tail = %q, expected complete rune", snap.String())
+	}
+}
+
+func TestBufferCloseAndCanceledWait(t *testing.T) {
+	b := newBoundedBuffer(1)
+	done := make(chan struct{})
+	close(done)
+	if b.WaitForData(done, 0, 0) || b.WaitForData(done, 0, time.Hour) {
+		t.Fatal("canceled wait reported data")
+	}
+	if n, err := b.Write(nil); err != nil || n != 0 {
+		t.Fatalf("empty write: %d %v", n, err)
+	}
+	if _, err := b.Write([]byte("abcd")); err != nil {
+		t.Fatal(err)
+	}
+	if !b.WaitForData(done, 0, 0) {
+		t.Fatal("missed buffered data")
+	}
+	b.Close()
+	b.Close()
+	if n, err := b.Write([]byte("late")); err != nil || n != 4 {
+		t.Fatalf("late write: %d %v", n, err)
+	}
+	if !b.WaitForData(done, 4, 0) {
+		t.Fatal("closed buffer must release waiters")
+	}
+	if got := b.Read(-1, 0); string(got.data) != "ad" || got.omitted != 2 || !got.reset || got.next != 4 {
+		t.Errorf("read after close: %+v", got)
+	}
+	if got := b.Read(10, 0); len(got.data) != 0 || got.next != 4 {
+		t.Errorf("read past end: %+v", got)
+	}
+}
+
+func TestBufferTailKeepsWholeRunes(t *testing.T) {
+	b := newBoundedBuffer(0)
+	if _, err := b.Write([]byte("first\n世界!")); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.TailLines(1, 5); got.String() != "界!" || !got.truncated || got.next != b.Total() {
+		t.Errorf("tail: %+v", got)
 	}
 }

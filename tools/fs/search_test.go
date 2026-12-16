@@ -634,3 +634,50 @@ func TestFSTools_ReviewRegressions(t *testing.T) {
 		}
 	})
 }
+
+func TestGlobCharacterClassesAndInvalidPatterns(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []string{"a.go", "b.go", "x.go", "é.go"} {
+		writeTestFile(t, filepath.Join(root, "src", file), "")
+	}
+	glob := newGlobTool(t, fs.Config{BaseDir: root})
+	for pattern, want := range map[string][]string{
+		"./src//[a-b].go": {"a.go", "b.go"},
+		"[^a-x].go":       {"é.go"},
+		"**/?.go":         {"a.go", "b.go", "x.go", "é.go"},
+	} {
+		got := globResults(t, glob, fs.GlobFilesInput{Pattern: pattern, MaxResults: 10001})
+		for i := range want {
+			want[i] = filepath.Join("src", want[i])
+		}
+		if !slices.Equal(got.Matches, want) {
+			t.Errorf("%q matched %v, want %v", pattern, got.Matches, want)
+		}
+	}
+	for _, pattern := range []string{" ", "./", "///", "[]", "[^]", "[abc", "[a-]", "[a-"} {
+		if _, err := executeTool(t, glob, fs.GlobFilesInput{Pattern: pattern}); !errors.Is(err, tool.ErrInvalidInput) {
+			t.Errorf("%q error = %v, want invalid input", pattern, err)
+		}
+	}
+}
+
+func TestSearchScopeDefaultsAndMissingRoots(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	writeTestFile(t, "a.txt", "match\nmatch")
+	if got := globResults(t, newGlobTool(t, fs.Config{}), fs.GlobFilesInput{Pattern: "*.txt"}); !slices.Equal(got.Matches, []string{"a.txt"}) {
+		t.Errorf("current directory matches: %v", got.Matches)
+	}
+	onlyMissing := fs.Config{BaseDir: "missing", AdditionalDirs: []string{"a.txt"}}
+	if _, err := executeTool(t, newGlobTool(t, onlyMissing), fs.GlobFilesInput{Pattern: "*"}); err == nil || !strings.Contains(err.Error(), "no configured directories") {
+		t.Fatalf("missing roots: %v", err)
+	}
+	grep := newGrepTool(t, fs.Config{BaseDir: "missing", AdditionalDirs: []string{root}})
+	got := grepResults(t, grep, fs.GrepFilesInput{Query: "MATCH", Regex: true, IgnoreCase: true, MaxResults: 1})
+	if !got.Truncated || len(got.Matches) != 1 || !filepath.IsAbs(got.Matches[0].Path) || filepath.Base(got.Matches[0].Path) != "a.txt" {
+		t.Errorf("additional directory matches: %+v", got)
+	}
+	if _, err := executeTool(t, grep, fs.GrepFilesInput{Query: "match", Path: "not-found"}); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing file: %v", err)
+	}
+}

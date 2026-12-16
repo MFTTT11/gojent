@@ -22,23 +22,11 @@ test:
 
 # Measure core statement coverage and enforce the 80% minimum
 core-coverage:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    profile=$(mktemp)
-    trap 'rm -f "$profile"' EXIT
-    go test -coverprofile="$profile" ./core/...
-    # Weight blocks by statement count and check before rounding.
-    awk '
-        NR > 1 { total += $2; if ($3 > 0) covered += $2 }
-        END {
-            if (!total) exit 1
-            percent = 100 * covered / total
-            printf "Core coverage: %.2f%% (%d/%d statements, minimum 80%%)\n", percent, covered, total
-            if (ENVIRON["GITHUB_OUTPUT"])
-                printf "coverage=%.2f%%\n", percent >> ENVIRON["GITHUB_OUTPUT"]
-            exit (percent < 80)
-        }
-    ' "$profile"
+    bash scripts/coverage.sh core
+
+# Count cross-package test hits across the root module and enforce 85%
+root-coverage:
+    bash scripts/coverage.sh root
 
 # Run go vet for the root module and every other module
 vet:
@@ -122,7 +110,8 @@ release-check:
 
 # Test repository shell scripts
 scripts-test:
+    bash scripts/coverage-test.sh
     bash scripts/release-notes-test.sh
 
 # Run all checks (formatting, tidy, vet, build, lint, architecture, release metadata, tests, and scripts)
-check: fmt-check tidy-check vet build lint arch-check release-check test core-coverage scripts-test
+check: fmt-check tidy-check vet build lint arch-check release-check test core-coverage root-coverage scripts-test

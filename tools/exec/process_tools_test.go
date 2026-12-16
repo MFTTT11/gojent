@@ -338,3 +338,53 @@ func TestExecuteTool_RejectsTrailingAmpersand(t *testing.T) {
 		t.Fatalf("error = %v, want a background=true hint", err)
 	}
 }
+
+func TestProcessToolInputErrors(t *testing.T) {
+	tools := newTestTools(t, exec.ManagerConfig{})
+	for _, tc := range []struct{ name, args, want string }{
+		{"execute_command", `{"command":" "}`, "command cannot be empty"},
+		{"execute_command", `{"command":"true","timeout_seconds":-1}`, "timeout_seconds"},
+		{"execute_command", `{"command":"true","max_runtime_seconds":-1}`, "max_runtime_seconds"},
+		{"read_process_output", `{"process_id":" "}`, "process_id is required"},
+		{"read_process_output", `{"process_id":"id","lines":-1}`, "lines cannot be negative"},
+		{"read_process_output", `{"process_id":"id","max_bytes":-1}`, "max_bytes cannot be negative"},
+		{"read_process_output", `{"process_id":"id","wait_seconds":-1}`, "wait_seconds cannot be negative"},
+		{"wait_process", `{"process_id":" "}`, "process_id is required"},
+		{"wait_process", `{"process_id":"id","timeout_seconds":-1}`, "timeout_seconds cannot be negative"},
+		{"wait_process", `{"process_id":"id","max_bytes":-1}`, "max_bytes cannot be negative"},
+		{"kill_process", `{"process_id":" "}`, "process_id is required"},
+		{"kill_process", `{"process_id":"id","grace_seconds":-1}`, "grace_seconds cannot be negative"},
+		{"kill_process", `{"process_id":"id","signal":"BOGUS"}`, "BOGUS"},
+	} {
+		_, err := toolByName(t, tools, tc.name).Execute(t.Context(), tool.Call{Arguments: json.RawMessage(tc.args)})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s(%s): got %v, want %q", tc.name, tc.args, err, tc.want)
+		}
+	}
+}
+
+func TestProcessToolCursorAfterExit(t *testing.T) {
+	requirePOSIXShell(t)
+	// A truncated result retains its process ID even if the command has already exited.
+	tools := newTestTools(t, exec.ManagerConfig{MaxReadBytes: 3, ExecuteBytes: 3})
+	started := callTool[exec.ExecuteResult](t, toolByName(t, tools, "execute_command"), exec.ExecuteInput{Command: "printf abcdef", Background: true, MaxRuntimeSeconds: 60})
+	id := started.ProcessID
+	var cursor int64
+	first := callTool[exec.WaitProcessOutput](t, toolByName(t, tools, "wait_process"), exec.WaitProcessInput{ProcessID: id, Cursor: &cursor, MaxBytes: 100})
+	if first.TimedOut || first.Status != exec.ProcessExited || first.Output != "abc" || first.NextCursor != 3 {
+		t.Fatalf("first read: %+v", first)
+	}
+	read := toolByName(t, tools, "read_process_output")
+	last := callTool[exec.Chunk](t, read, exec.ReadProcessInput{ProcessID: id, Cursor: &first.NextCursor})
+	if last.Output != "def" || last.NextCursor != 6 {
+		t.Fatalf("second read: %+v", last)
+	}
+	end := callTool[exec.Chunk](t, read, exec.ReadProcessInput{ProcessID: id, Cursor: &last.NextCursor})
+	if end.Output != "" || end.NextCursor != 6 || end.Note == "" {
+		t.Fatalf("end of output: %+v", end)
+	}
+	stop := callTool[exec.KillProcessOutput](t, toolByName(t, tools, "kill_process"), exec.KillProcessInput{ProcessID: id, Signal: " term ", GraceSeconds: 1})
+	if !stop.AlreadyExited || !stop.Confirmed {
+		t.Fatalf("stop: %+v", stop)
+	}
+}

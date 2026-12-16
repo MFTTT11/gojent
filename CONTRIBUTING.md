@@ -2,6 +2,14 @@
 
 Gojent is a public Apache-2.0 project. The root module is a small, standard-library-only agent runtime; `providers/*`, `stores/*`, `mcp`, `telemetry`, `codjent`, and `examples/google` are independent modules. Read `AGENTS.md` before changing code; this file covers the contribution workflow.
 
+## Where to start
+
+- Ask a [question](https://github.com/ijaidev/gojent/discussions/categories/q-a) or [discuss an idea](https://github.com/ijaidev/gojent/discussions/categories/ideas).
+- [Report a bug or request a feature](https://github.com/ijaidev/gojent/issues/new/choose). [Report security vulnerabilities privately](https://github.com/ijaidev/gojent/security/advisories/new).
+- Browse [good first issues](https://github.com/ijaidev/gojent/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) for a small contribution.
+
+Our [Code of Conduct](CODE_OF_CONDUCT.md) applies across the community and explains how to report concerns privately.
+
 ## Development setup
 
 - Go 1.25.5 or newer and `just` 1.58 or newer.

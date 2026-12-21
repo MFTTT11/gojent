@@ -66,7 +66,7 @@ func main() {
 - **Opaque process handles:** Background processes are referenced by opaque handles rather than raw OS PIDs. Always call `managedExec.Close(ctx)` to terminate remaining processes on shutdown.
 - **Working directory containment and host permissions:** `ManagerConfig.BaseDir` and `ManagerConfig.AdditionalDirs` constrain working directories after symlink resolution (even when `BaseDir` is empty). However, commands execute with the host user's OS permissions—always gate command tools with an [agent.Policy and Approver](/docs/core/policies) before exposing them to a model.
 - **Live observer without polling:** Set `ManagerConfig.Observer` (`exec.ProcessObserver`) to receive synchronous `start`, copied stdout/stderr `output`, and `exit` `ProcessEvent` values. Observer panics are recovered so they never disrupt buffered reads or manager shutdown.
-- **Foreground-only alternative:** `tools.StandardExecTools(exec.Config{...})` remains available when you only want a single synchronous `execute_command` tool without background process management.
+- **Foreground-only alternative:** `tools.StandardExecTools(exec.Config{...})` remains available when you only want a single synchronous `execute_command` tool without background process management; it is annotated `Destructive: true, OpenWorld: true` and uses `tool.ExecutionSequential`.
 
 ## Managed subagent lifecycle (`tools/subagent`)
 
@@ -161,7 +161,7 @@ func main() {
 
 ## Web and task tools (`tools/web`, `tools/task`)
 
-- **`tools.StandardWebTools` / `web.NewWebSearchTool`:** Provides `web_fetch` (bounded HTTP fetch with optional HTML-to-text extraction) and `web_search` backed by your `web.SearchProvider` implementation.
+- **`tools.StandardWebTools` / `web.NewWebSearchTool`:** Provides `web_fetch` (bounded HTTP fetch with optional HTML-to-text extraction) and `web_search` backed by your `web.SearchProvider` implementation, both annotated `ReadOnly: true, OpenWorld: true`.
 - **`tools.StandardTaskTools`:** Returns an in-memory, thread-safe `*task.Tracker` (with `Tracker.List()` for programmatic snapshots and `Status.Valid()` status validation) and sequentially scheduled `task_create`, `task_list` (read-only), and `task_update` tools for multi-step agent planning.
 
 Browse the full `tools` API on [pkg.go.dev](https://pkg.go.dev/github.com/ijaidev/gojent/tools).

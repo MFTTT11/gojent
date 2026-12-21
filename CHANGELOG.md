@@ -14,6 +14,9 @@ Until v1, minor releases may include breaking changes; call them out explicitly.
 
 - `tools/fs`: reject empty `old_string` in `edit_file` with `tool.ErrInvalidInput`
   (enforced with `minLength: 1` in the parameter schema and before file access).
+- `tools/web`, `tools/exec`: set `ReadOnly: true, OpenWorld: true` annotations on
+  `web_fetch` and `web_search`, and set `Destructive: true, OpenWorld: true` with
+  `tool.ExecutionSequential` on foreground `execute_command`.
 
 ## [0.7.0] - 2026-12-12
 

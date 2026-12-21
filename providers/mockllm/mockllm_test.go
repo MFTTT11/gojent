@@ -277,3 +277,17 @@ func TestModel_ContextCancellation(t *testing.T) {
 		t.Errorf("Stream err = %v", err)
 	}
 }
+
+func TestModel_ProviderMetadataMarshalError(t *testing.T) {
+	model := mockllm.New("hello").ApplyOptions(
+		mockllm.WithProviderMetadata("mock", func() {}),
+	)
+	ctx := context.Background()
+
+	if _, err := model.Generate(ctx, &llm.Request{}); err == nil {
+		t.Error("Generate error = nil, want marshal error for unmarshalable metadata")
+	}
+	if _, err := model.Stream(ctx, &llm.Request{}); err == nil {
+		t.Error("Stream error = nil, want marshal error for unmarshalable metadata")
+	}
+}

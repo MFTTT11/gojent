@@ -131,5 +131,19 @@ func TestConformance(t *testing.T) {
 				)
 			},
 		},
+		llmtest.Case{
+			Name:         "ProviderMetadataMultiPart",
+			Request:      &llm.Request{Messages: []llm.Message{llm.UserMessage("hi")}},
+			Text:         "answer",
+			Reasoning:    "thinking",
+			FinishReason: llm.FinishReasonStop,
+			Status:       llm.MessageStatusCompleted,
+			Model: func(t *testing.T) llm.Model {
+				return mockllm.New("answer").ApplyOptions(
+					mockllm.WithReasoning("thinking"),
+					mockllm.WithProviderMetadata("mock", map[string]string{"trace": "abc"}),
+				)
+			},
+		},
 	)
 }

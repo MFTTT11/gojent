@@ -284,10 +284,12 @@ func TestModel_ProviderMetadataMarshalError(t *testing.T) {
 	)
 	ctx := context.Background()
 
-	if _, err := model.Generate(ctx, &llm.Request{}); err == nil {
-		t.Error("Generate error = nil, want marshal error for unmarshalable metadata")
+	var unsupported *json.UnsupportedTypeError
+	if _, err := model.Generate(ctx, &llm.Request{}); !errors.As(err, &unsupported) {
+		t.Errorf("Generate error = %v, want *json.UnsupportedTypeError", err)
 	}
-	if _, err := model.Stream(ctx, &llm.Request{}); err == nil {
-		t.Error("Stream error = nil, want marshal error for unmarshalable metadata")
+	unsupported = nil
+	if _, err := model.Stream(ctx, &llm.Request{}); !errors.As(err, &unsupported) {
+		t.Errorf("Stream error = %v, want *json.UnsupportedTypeError", err)
 	}
 }

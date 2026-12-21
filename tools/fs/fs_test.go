@@ -234,6 +234,18 @@ func TestEditFile_RejectsEmptyOldString(t *testing.T) {
 		t.Fatalf("failed to create edit_file tool: %v", err)
 	}
 
+	props, ok := editTool.Spec().InputSchema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("edit_file schema missing properties: %+v", editTool.Spec().InputSchema)
+	}
+	oldProp, ok := props["old_string"].(map[string]any)
+	if !ok {
+		t.Fatalf("edit_file schema missing old_string property: %+v", props)
+	}
+	if oldProp["minLength"] != 1 {
+		t.Errorf("edit_file old_string minLength = %v, want 1", oldProp["minLength"])
+	}
+
 	input, err := json.Marshal(fs.EditFileInput{
 		Path:      "note.txt",
 		OldString: "",

@@ -358,7 +358,7 @@ func NewWriteFileTool(cfg ...Config) (tool.Tool, error) {
 // EditFileInput defines parameters for replacing text in an existing file.
 type EditFileInput struct {
 	Path      string `json:"path" description:"Path of the file to edit"`
-	OldString string `json:"old_string" description:"Exact text substring to replace"`
+	OldString string `json:"old_string" description:"Non-empty exact text substring to replace"`
 	NewString string `json:"new_string" description:"Replacement text"`
 }
 
@@ -376,9 +376,20 @@ func NewEditFileTool(cfg ...Config) (tool.Tool, error) {
 		return nil, err
 	}
 
+	schema, err := tool.GenerateSchema[EditFileInput]()
+	if err != nil {
+		return nil, err
+	}
+	if props, ok := schema["properties"].(map[string]any); ok {
+		if oldProp, ok := props["old_string"].(map[string]any); ok {
+			oldProp["minLength"] = 1
+		}
+	}
+
 	return tool.New(tool.Config[EditFileInput, EditFileOutput]{
 		ID:            "edit_file",
 		Description:   "Edit an existing file by replacing occurrences of old_string with new_string.",
+		Parameters:    schema,
 		ExecutionMode: tool.ExecutionSequential,
 		Annotations: tool.Annotations{
 			Destructive: true,

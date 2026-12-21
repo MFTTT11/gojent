@@ -174,3 +174,33 @@ func TestFetchBoundsAndHeaders(t *testing.T) {
 		t.Errorf("unexpected response %+v", got)
 	}
 }
+
+func TestWebTools_Annotations(t *testing.T) {
+	fetchTool, err := web.NewWebFetchTool()
+	if err != nil {
+		t.Fatalf("NewWebFetchTool: %v", err)
+	}
+	searchTool, err := web.NewWebSearchTool(&web.MockSearchProvider{})
+	if err != nil {
+		t.Fatalf("NewWebSearchTool: %v", err)
+	}
+
+	want := tool.Annotations{ReadOnly: true, OpenWorld: true}
+	for _, tc := range []struct {
+		name string
+		tool tool.Tool
+	}{
+		{name: "web_fetch", tool: fetchTool},
+		{name: "web_search", tool: searchTool},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := tc.tool.Spec()
+			if spec.Name != tc.name {
+				t.Errorf("tool name = %q, want %q", spec.Name, tc.name)
+			}
+			if spec.Annotations != want {
+				t.Errorf("Annotations = %+v, want %+v", spec.Annotations, want)
+			}
+		})
+	}
+}

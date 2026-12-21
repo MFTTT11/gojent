@@ -88,6 +88,11 @@ func NewExecuteCommandTool(cfg ...Config) (tool.Tool, error) {
 	return tool.New(tool.Config[CommandInput, CommandOutput]{
 		ID:          "execute_command",
 		Description: "Execute a shell command with a timeout, capturing standard output, error, and exit code.",
+		Annotations: tool.Annotations{
+			Destructive: true,
+			OpenWorld:   true,
+		},
+		ExecutionMode: tool.ExecutionSequential,
 		Execute: func(ctx context.Context, in CommandInput) (CommandOutput, error) {
 			if in.Command == "" {
 				return CommandOutput{}, fmt.Errorf("execute_command: command cannot be empty")

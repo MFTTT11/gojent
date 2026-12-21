@@ -384,6 +384,10 @@ func NewEditFileTool(cfg ...Config) (tool.Tool, error) {
 			Destructive: true,
 		},
 		Execute: func(_ context.Context, in EditFileInput) (EditFileOutput, error) {
+			if in.OldString == "" {
+				return EditFileOutput{}, fmt.Errorf("edit_file: %w: old_string cannot be empty", tool.ErrInvalidInput)
+			}
+
 			target, err := resolvePath(config, in.Path)
 			if err != nil {
 				return EditFileOutput{}, err

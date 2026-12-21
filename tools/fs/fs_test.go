@@ -3,6 +3,7 @@ package fs_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,5 +218,41 @@ func TestFSTools_ExecutionModes(t *testing.T) {
 	}
 	if mode := listTool.Spec().ExecutionMode; mode != tool.ExecutionParallel {
 		t.Fatalf("list_files ExecutionMode = %q, want %q", mode, tool.ExecutionParallel)
+	}
+}
+
+func TestEditFile_RejectsEmptyOldString(t *testing.T) {
+	tmpDir := t.TempDir()
+	const original = "line 1\nline 2\n"
+	target := filepath.Join(tmpDir, "note.txt")
+	if err := os.WriteFile(target, []byte(original), 0o644); err != nil {
+		t.Fatalf("failed to write test file: %v", err)
+	}
+
+	editTool, err := fs.NewEditFileTool(fs.Config{BaseDir: tmpDir})
+	if err != nil {
+		t.Fatalf("failed to create edit_file tool: %v", err)
+	}
+
+	input, err := json.Marshal(fs.EditFileInput{
+		Path:      "note.txt",
+		OldString: "",
+		NewString: "X",
+	})
+	if err != nil {
+		t.Fatalf("failed to marshal input: %v", err)
+	}
+
+	_, err = editTool.Execute(context.Background(), tool.Call{Arguments: input})
+	if !errors.Is(err, tool.ErrInvalidInput) {
+		t.Fatalf("edit_file error = %v, want tool.ErrInvalidInput", err)
+	}
+
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("failed to read file after rejected edit: %v", err)
+	}
+	if string(got) != original {
+		t.Errorf("file content modified: got %q, want %q", string(got), original)
 	}
 }

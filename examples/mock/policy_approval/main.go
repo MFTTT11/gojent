@@ -76,8 +76,9 @@ func newScriptedModel(namespace string) llm.Model {
 
 			reply := fmt.Sprintf("Purged cache namespace %q.", namespace)
 			for i := len(req.Messages) - 1; i >= 0; i-- {
-				for _, res := range req.Messages[i].ToolResults() {
-					if res.Status == llm.ToolStatusDenied {
+				results := req.Messages[i].ToolResults()
+				for j := range results {
+					if results[j].Status == llm.ToolStatusDenied {
 						reply = fmt.Sprintf("Skipped purging %q because the request was denied.", namespace)
 					}
 				}

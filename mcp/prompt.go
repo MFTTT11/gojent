@@ -54,6 +54,9 @@ type PromptResult struct {
 // list is cached and refreshed when the server signals a prompts list change or
 // after Reconnect.
 func (c *Client) Prompts(ctx context.Context, server string) ([]Prompt, error) {
+	if c == nil {
+		return nil, ErrClientClosed
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -151,6 +154,12 @@ func clonePrompts(prompts []Prompt) []Prompt {
 // argument templating; every message maps to a Gojent message, content is never
 // dropped silently, and empty content is reported as ErrEmptyContent.
 func (c *Client) GetPrompt(ctx context.Context, server, name string, arguments map[string]string) (*PromptResult, error) {
+	if c == nil {
+		return nil, ErrClientClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(name) == "" {
 		return nil, errors.New("mcp: get prompt: name is required")
 	}

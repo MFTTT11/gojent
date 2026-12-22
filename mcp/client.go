@@ -1078,6 +1078,9 @@ func (c *Client) Reconnect(ctx context.Context, name string) error {
 }
 
 func (c *Client) lookupServer(name string) (*server, error) {
+	if c == nil {
+		return nil, ErrClientClosed
+	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.closed {

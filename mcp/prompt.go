@@ -157,8 +157,10 @@ func (c *Client) GetPrompt(ctx context.Context, server, name string, arguments m
 	if c == nil {
 		return nil, ErrClientClosed
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	if strings.TrimSpace(name) == "" {
 		return nil, errors.New("mcp: get prompt: name is required")

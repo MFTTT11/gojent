@@ -259,8 +259,10 @@ func (c *Client) ReadResource(ctx context.Context, server, uri string) ([]Resour
 	if c == nil {
 		return nil, ErrClientClosed
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	if strings.TrimSpace(uri) == "" {
 		return nil, errors.New("mcp: read resource: uri is required")

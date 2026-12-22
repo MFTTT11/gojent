@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ijaidev/gojent/core/llm"
@@ -499,11 +500,11 @@ func TestResourceAndPromptErrorPaths(t *testing.T) {
 			t.Error("GetPrompt(missing) = nil, want error")
 		}
 
-		if _, err := client.ReadResource(ctx, "ctx", "   "); err == nil {
-			t.Error("ReadResource(blank uri) = nil, want error")
+		if _, err := client.ReadResource(ctx, "ctx", "   "); err == nil || !strings.Contains(err.Error(), "uri is required") {
+			t.Errorf("ReadResource(blank uri) = %v, want uri is required error", err)
 		}
-		if _, err := client.GetPrompt(ctx, "ctx", "   ", nil); err == nil {
-			t.Error("GetPrompt(blank name) = nil, want error")
+		if _, err := client.GetPrompt(ctx, "ctx", "   ", nil); err == nil || !strings.Contains(err.Error(), "name is required") {
+			t.Errorf("GetPrompt(blank name) = %v, want name is required error", err)
 		}
 
 		if _, err := client.Resources(canceledCtx, "ctx"); !errors.Is(err, context.Canceled) {
@@ -523,4 +524,3 @@ func TestResourceAndPromptErrorPaths(t *testing.T) {
 		}
 	})
 }
-

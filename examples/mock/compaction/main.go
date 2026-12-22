@@ -15,6 +15,12 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	ctx := context.Background()
 
 	rawStore := session.NewMemory()
@@ -23,7 +29,7 @@ func main() {
 	checkpoints := compaction.NewMemoryCheckpointStore()
 	wrapped, err := compaction.WrapStore(rawStore, checkpoints)
 	if err != nil {
-		log.Fatalf("failed to wrap session store: %v", err)
+		return fmt.Errorf("wrap session store: %w", err)
 	}
 
 	sess := session.Session{ID: "compaction-demo", ResourceID: "tenant-a"}
@@ -33,19 +39,19 @@ func main() {
 		llm.UserMessage("Turn 2 question"),
 		llm.AssistantMessage("Turn 2 answer"),
 	); err != nil {
-		log.Fatalf("failed to seed session history: %v", err)
+		return fmt.Errorf("seed session history: %w", err)
 	}
 
 	window, err := compaction.NewSlidingWindow(compaction.SlidingWindowConfig{
 		MaxTurns: 2,
 	})
 	if err != nil {
-		log.Fatalf("failed to create sliding window: %v", err)
+		return fmt.Errorf("create sliding window: %w", err)
 	}
 
 	compactor, err := wrapped.Compactor(window)
 	if err != nil {
-		log.Fatalf("failed to create checkpointing compactor: %v", err)
+		return fmt.Errorf("create checkpointing compactor: %w", err)
 	}
 
 	bot, err := agent.New(agent.Config{
@@ -55,25 +61,26 @@ func main() {
 		Compactor: compactor,
 	})
 	if err != nil {
-		log.Fatalf("failed to create agent: %v", err)
+		return fmt.Errorf("create agent: %w", err)
 	}
 
 	for _, prompt := range []string{"Turn 3 question", "Turn 4 question"} {
 		resp, err := bot.Generate(ctx, prompt, agent.WithSession(sess.ID, sess.ResourceID))
 		if err != nil {
-			log.Fatalf("generate %q: %v", prompt, err)
+			return fmt.Errorf("generate %q: %w", prompt, err)
 		}
 		fmt.Println(resp.Text)
 	}
 
 	materialized, err := wrapped.Load(ctx, sess)
 	if err != nil {
-		log.Fatalf("load materialized history: %v", err)
+		return fmt.Errorf("load materialized history: %w", err)
 	}
 	raw, err := rawStore.Load(ctx, sess)
 	if err != nil {
-		log.Fatalf("load raw history: %v", err)
+		return fmt.Errorf("load raw history: %w", err)
 	}
 
 	fmt.Printf("active messages: %d, raw store messages: %d\n", len(materialized), len(raw))
+	return nil
 }

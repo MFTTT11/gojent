@@ -277,3 +277,19 @@ func TestModel_ContextCancellation(t *testing.T) {
 		t.Errorf("Stream err = %v", err)
 	}
 }
+
+func TestModel_ProviderMetadataMarshalError(t *testing.T) {
+	model := mockllm.New("hello").ApplyOptions(
+		mockllm.WithProviderMetadata("mock", func() {}),
+	)
+	ctx := context.Background()
+
+	var unsupported *json.UnsupportedTypeError
+	if _, err := model.Generate(ctx, &llm.Request{}); !errors.As(err, &unsupported) {
+		t.Errorf("Generate error = %v, want *json.UnsupportedTypeError", err)
+	}
+	unsupported = nil
+	if _, err := model.Stream(ctx, &llm.Request{}); !errors.As(err, &unsupported) {
+		t.Errorf("Stream error = %v, want *json.UnsupportedTypeError", err)
+	}
+}

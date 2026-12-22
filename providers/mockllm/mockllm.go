@@ -228,7 +228,11 @@ func (m *Model) Stream(ctx context.Context, req *llm.Request) (llm.Stream, error
 	if custom != nil {
 		return custom(ctx, req)
 	}
-	return llm.NewSliceStream(ctx, buildEvents(text, reasoning, toolCalls, usage, provider, providerValue, modelID, index)), nil
+	events, err := buildEvents(text, reasoning, toolCalls, usage, provider, providerValue, modelID, index)
+	if err != nil {
+		return nil, err
+	}
+	return llm.NewSliceStream(ctx, events), nil
 }
 
 func (m *Model) nextText() string {
@@ -266,7 +270,7 @@ func buildParts(text, reasoning string, calls []llm.ToolCall) []llm.Part {
 	return parts
 }
 
-func buildEvents(text, reasoning string, calls []llm.ToolCall, usage llm.Usage, provider string, providerValue any, modelID string, index int) []llm.StreamEvent {
+func buildEvents(text, reasoning string, calls []llm.ToolCall, usage llm.Usage, provider string, providerValue any, modelID string, index int) ([]llm.StreamEvent, error) {
 	if text == "" && reasoning == "" && len(calls) == 0 {
 		text = "Mock LLM response"
 	}
@@ -276,17 +280,23 @@ func buildEvents(text, reasoning string, calls []llm.ToolCall, usage llm.Usage, 
 	}}
 
 	next := 0
-	metadata := func(part llm.Part) llm.Part {
-		if provider != "" {
-			_ = part.Meta().Set(provider, providerValue)
+	attachMetadata := func(slot int, part llm.Part) (llm.Part, error) {
+		if slot == 0 && provider != "" {
+			if err := part.Meta().Set(provider, providerValue); err != nil {
+				return nil, fmt.Errorf("mockllm: set provider metadata: %w", err)
+			}
 		}
-		return part
+		return part, nil
 	}
 
 	if reasoning != "" {
 		slot := next
 		next++
-		events = append(events, llm.PartStart{Index: slot, Part: metadata(llm.NewReasoningPart(""))})
+		part, err := attachMetadata(slot, llm.NewReasoningPart(""))
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, llm.PartStart{Index: slot, Part: part})
 		for _, fragment := range fragments(reasoning) {
 			events = append(events, llm.PartDelta{Index: slot, Kind: llm.PartTypeReasoning, Text: fragment})
 		}
@@ -295,7 +305,11 @@ func buildEvents(text, reasoning string, calls []llm.ToolCall, usage llm.Usage, 
 	if text != "" {
 		slot := next
 		next++
-		events = append(events, llm.PartStart{Index: slot, Part: metadata(llm.NewTextPart(""))})
+		part, err := attachMetadata(slot, llm.NewTextPart(""))
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, llm.PartStart{Index: slot, Part: part})
 		for _, fragment := range fragments(text) {
 			events = append(events, llm.PartDelta{Index: slot, Kind: llm.PartTypeText, Text: fragment})
 		}
@@ -305,13 +319,17 @@ func buildEvents(text, reasoning string, calls []llm.ToolCall, usage llm.Usage, 
 		slot := next
 		next++
 		canonical := llm.NewToolCallPart(call)
-		events = append(events, llm.PartStart{Index: slot, Part: metadata(llm.NewToolCallPart(llm.ToolCall{
+		part, err := attachMetadata(slot, llm.NewToolCallPart(llm.ToolCall{
 			ItemID: canonical.ItemID,
 			CallID: canonical.CallID,
 			Name:   canonical.Name,
 			Kind:   canonical.Kind,
 			Status: canonical.Status,
-		}))})
+		}))
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, llm.PartStart{Index: slot, Part: part})
 		if len(canonical.Input) > 0 {
 			events = append(events, llm.PartDelta{
 				Index: slot,
@@ -337,7 +355,7 @@ func buildEvents(text, reasoning string, calls []llm.ToolCall, usage llm.Usage, 
 		RawFinishReason: rawFinishReason(finish),
 		Usage:           usage,
 	})
-	return events
+	return events, nil
 }
 
 // fragments splits text into word-sized pieces for streaming. Every fragment

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"reflect"
 	"testing"
@@ -1947,6 +1948,134 @@ func TestPromptCaching(t *testing.T) {
 		}
 		if calls != 2 {
 			t.Errorf("HTTP calls = %d, want 2", calls)
+		}
+	})
+}
+
+func TestGenerate_FailClosedToolAndBudgetValidation(t *testing.T) {
+	lookupTool := llm.ToolDefinition{
+		Name:       "lookup",
+		Parameters: map[string]any{"type": "object"},
+	}
+	otherTool := llm.ToolDefinition{
+		Name:       "search",
+		Parameters: map[string]any{"type": "object"},
+	}
+
+	overflowBudget := math.MaxInt32
+	if math.MaxInt > math.MaxInt32 {
+		overflowBudget++
+	}
+
+	tests := []struct {
+		name    string
+		req     *llm.Request
+		wantErr error
+	}{
+		{
+			name: "duplicate tool names",
+			req: &llm.Request{
+				Messages: []llm.Message{llm.UserMessage("hi")},
+				Tools:    []llm.ToolDefinition{lookupTool, lookupTool},
+			},
+			wantErr: llm.ErrInvalidToolCall,
+		},
+		{
+			name: "conflicting tool choice none with forced name",
+			req: &llm.Request{
+				Messages:   []llm.Message{llm.UserMessage("hi")},
+				Tools:      []llm.ToolDefinition{lookupTool},
+				ToolChoice: llm.ToolChoice{Mode: llm.ToolChoiceNone, Name: "lookup"},
+			},
+			wantErr: llm.ErrUnsupported,
+		},
+		{
+			name: "unknown tool choice mode with forced name",
+			req: &llm.Request{
+				Messages:   []llm.Message{llm.UserMessage("hi")},
+				Tools:      []llm.ToolDefinition{lookupTool},
+				ToolChoice: llm.ToolChoice{Mode: llm.ToolChoiceMode("bogus"), Name: "lookup"},
+			},
+			wantErr: llm.ErrUnsupported,
+		},
+		{
+			name: "undeclared tool choice name",
+			req: &llm.Request{
+				Messages:   []llm.Message{llm.UserMessage("hi")},
+				Tools:      []llm.ToolDefinition{lookupTool},
+				ToolChoice: llm.ToolChoice{Mode: llm.ToolChoiceRequired, Name: "missing"},
+			},
+			wantErr: llm.ErrUnsupported,
+		},
+	}
+	if int64(overflowBudget) > math.MaxInt32 {
+		tests = append(tests, struct {
+			name    string
+			req     *llm.Request
+			wantErr error
+		}{
+			name: "reasoning budget overflows int32",
+			req: &llm.Request{
+				Messages:  []llm.Message{llm.UserMessage("hi")},
+				Reasoning: &llm.ReasoningConfig{BudgetTokens: &overflowBudget},
+			},
+			wantErr: llm.ErrUnsupported,
+		})
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			m := newModel(t, func(_ http.ResponseWriter, _ *http.Request) {
+				called = true
+				t.Error("unexpected HTTP request")
+			})
+			if _, err := m.Generate(context.Background(), tc.req); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Generate err = %v, want %v", err, tc.wantErr)
+			}
+			if _, err := m.Stream(context.Background(), tc.req); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Stream err = %v, want %v", err, tc.wantErr)
+			}
+			if called {
+				t.Fatal("invalid request dispatched an HTTP call")
+			}
+		})
+	}
+
+	t.Run("valid named tool choice modes succeed", func(t *testing.T) {
+		for _, mode := range []llm.ToolChoiceMode{"", llm.ToolChoiceAuto, llm.ToolChoiceRequired} {
+			var gotBody map[string]any
+			m := newModel(t, func(w http.ResponseWriter, r *http.Request) {
+				raw, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Fatalf("read body: %v", err)
+				}
+				if err := json.Unmarshal(raw, &gotBody); err != nil {
+					t.Fatalf("unmarshal body: %v", err)
+				}
+				writeJSON(t, w, map[string]any{
+					"candidates": []map[string]any{{
+						"content":      map[string]any{"role": "model", "parts": []map[string]any{{"text": "ok"}}},
+						"finishReason": "STOP",
+					}},
+				})
+			})
+			if _, err := m.Generate(context.Background(), &llm.Request{
+				Messages:   []llm.Message{llm.UserMessage("hi")},
+				Tools:      []llm.ToolDefinition{lookupTool, otherTool},
+				ToolChoice: llm.ToolChoice{Mode: mode, Name: "lookup"},
+			}); err != nil {
+				t.Fatalf("mode %q: Generate = %v", mode, err)
+			}
+			toolCfg, _ := gotBody["toolConfig"].(map[string]any)
+			fnCfg, _ := toolCfg["functionCallingConfig"].(map[string]any)
+			if fnCfg["mode"] != "ANY" {
+				t.Errorf("mode %q: functionCallingConfig.mode = %v, want ANY", mode, fnCfg["mode"])
+			}
+			allowed, _ := fnCfg["allowedFunctionNames"].([]any)
+			if len(allowed) != 1 || allowed[0] != "lookup" {
+				t.Errorf("mode %q: allowedFunctionNames = %v, want [lookup]", mode, allowed)
+			}
 		}
 	})
 }

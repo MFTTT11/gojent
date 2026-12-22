@@ -374,4 +374,3 @@ func TestNew_Options(t *testing.T) {
 		}
 	})
 }
-

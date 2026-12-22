@@ -12,6 +12,9 @@ Until v1, minor releases may include breaking changes; call them out explicitly.
 
 ### Fixed
 
+- `core/agent`: enforce fail-closed capability checks for non-level
+  `llm.ReasoningConfig` (`BudgetTokens > 0`, `IncludeThoughts: true`),
+  `*llm.FilePart` inside `*llm.ToolResultPart`, and mixed-case MIME types.
 - `tools/fs`: reject empty `old_string` in `edit_file` with `tool.ErrInvalidInput`
   (enforced with `minLength: 1` in the parameter schema and before file access).
 

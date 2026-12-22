@@ -24,9 +24,7 @@ func checkRequestFeatures(modelID string, features llm.Features, request *llm.Re
 	if request.State.EffectiveMode() == llm.StateModeServer && !features.ServerState {
 		add("server state")
 	}
-	if request.Reasoning != nil &&
-		request.Reasoning.Level != "" && request.Reasoning.Level != llm.ReasoningLevelNone &&
-		!features.Reasoning {
+	if reasoningRequested(request.Reasoning) && !features.Reasoning {
 		add("reasoning")
 	}
 	if request.PromptCache != nil {
@@ -74,22 +72,11 @@ func checkRequestFeatures(modelID string, features llm.Features, request *llm.Re
 		for _, part := range message.Content {
 			switch p := part.(type) {
 			case *llm.FilePart:
-				switch {
-				case strings.HasPrefix(p.MIMEType, "image/"):
-					if !features.Vision {
-						add("vision")
-					}
-				case strings.HasPrefix(p.MIMEType, "audio/"):
-					if !features.AudioIn {
-						add("audio input")
-					}
-				case strings.HasPrefix(p.MIMEType, "video/"):
-					if !features.Video {
-						add("video")
-					}
-				default:
-					if !features.Documents {
-						add("documents")
+				checkFilePart(p, features, add)
+			case *llm.ToolResultPart:
+				for _, nested := range p.Content {
+					if filePart, ok := nested.(*llm.FilePart); ok {
+						checkFilePart(filePart, features, add)
 					}
 				}
 			case *llm.ToolCallPart:
@@ -112,4 +99,42 @@ func checkRequestFeatures(modelID string, features llm.Features, request *llm.Re
 	}
 	slices.Sort(missing)
 	return fmt.Errorf("%w: model %q does not support %s", llm.ErrUnsupported, modelID, strings.Join(missing, ", "))
+}
+
+func reasoningRequested(cfg *llm.ReasoningConfig) bool {
+	if cfg == nil {
+		return false
+	}
+	if cfg.Level != "" && cfg.Level != llm.ReasoningLevelNone {
+		return true
+	}
+	if cfg.BudgetTokens != nil && *cfg.BudgetTokens > 0 {
+		return true
+	}
+	return cfg.IncludeThoughts != nil && *cfg.IncludeThoughts
+}
+
+func checkFilePart(p *llm.FilePart, features llm.Features, add func(string)) {
+	if p == nil {
+		return
+	}
+	mimeType := strings.ToLower(p.MIMEType)
+	switch {
+	case strings.HasPrefix(mimeType, "image/"):
+		if !features.Vision {
+			add("vision")
+		}
+	case strings.HasPrefix(mimeType, "audio/"):
+		if !features.AudioIn {
+			add("audio input")
+		}
+	case strings.HasPrefix(mimeType, "video/"):
+		if !features.Video {
+			add("video")
+		}
+	default:
+		if !features.Documents {
+			add("documents")
+		}
+	}
 }

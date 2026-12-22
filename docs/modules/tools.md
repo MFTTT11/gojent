@@ -56,6 +56,7 @@ func main() {
 
 - **Root containment:** When `BaseDir` or `AdditionalDirs` is configured, relative paths resolve against `BaseDir`, and every read, write, edit, list, glob, and grep access is verified **after symlink resolution** against all configured roots so a symlinked entry cannot escape the sandbox.
 - **Annotations:** Inspection tools (`read_file`, `list_files`, `glob_files`, `grep_files`) are annotated `ReadOnly: true, Idempotent: true`, whereas `write_file` and `edit_file` are annotated `Destructive: true`.
+- **Input validation:** `edit_file` requires a non-empty `old_string` (`minLength: 1` in its parameter schema) and rejects empty values with `tool.ErrInvalidInput` before reading or modifying the target file.
 
 ## Managed command execution (`tools/exec`)
 

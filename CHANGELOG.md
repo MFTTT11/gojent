@@ -10,8 +10,10 @@ Until v1, minor releases may include breaking changes; call them out explicitly.
 
 ## [Unreleased]
 
-Changes land here until a release. When cutting a version, move the entries
-under a new `## [x.y.z] - YYYY-MM-DD` heading.
+### Fixed
+
+- `tools/fs`: reject empty `old_string` in `edit_file` with `tool.ErrInvalidInput`
+  (enforced with `minLength: 1` in the parameter schema and before file access).
 
 ## [0.7.0] - 2026-12-12
 

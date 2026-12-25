@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -13,7 +15,11 @@ import (
 
 func newAnthropicError(t *testing.T, status int, errType string) *anthropic.Error {
 	t.Helper()
-	apiErr := &anthropic.Error{StatusCode: status}
+	apiErr := &anthropic.Error{
+		StatusCode: status,
+		Request:    httptest.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", nil),
+		Response:   &http.Response{StatusCode: status},
+	}
 	if errType != "" {
 		raw, err := json.Marshal(map[string]any{
 			"type": "error",
@@ -64,15 +70,14 @@ func TestClassifyAPIError(t *testing.T) {
 		errType string
 		want    llm.Kind
 	}{
-		{name: "invalid_request_error", status: 400, errType: "invalid_request_error", want: llm.KindInvalid},
-		{name: "not_found_error", status: 404, errType: "not_found_error", want: llm.KindInvalid},
-		{name: "authentication_error", status: 401, errType: "authentication_error", want: llm.KindAuth},
-		{name: "permission_error", status: 403, errType: "permission_error", want: llm.KindAuth},
-		{name: "billing_error", status: 400, errType: "billing_error", want: llm.KindAuth},
-		{name: "rate_limit_error", status: 429, errType: "rate_limit_error", want: llm.KindRateLimit},
-		{name: "timeout_error", status: 408, errType: "timeout_error", want: llm.KindTimeout},
-		{name: "overloaded_error", status: 529, errType: "overloaded_error", want: llm.KindOverloaded},
-		{name: "sse_type_overrides_http_200", status: 200, errType: "overloaded_error", want: llm.KindOverloaded},
+		{name: "invalid_request_error", status: 200, errType: "invalid_request_error", want: llm.KindInvalid},
+		{name: "not_found_error", status: 200, errType: "not_found_error", want: llm.KindInvalid},
+		{name: "authentication_error", status: 200, errType: "authentication_error", want: llm.KindAuth},
+		{name: "permission_error", status: 200, errType: "permission_error", want: llm.KindAuth},
+		{name: "billing_error", status: 200, errType: "billing_error", want: llm.KindAuth},
+		{name: "rate_limit_error", status: 200, errType: "rate_limit_error", want: llm.KindRateLimit},
+		{name: "timeout_error", status: 200, errType: "timeout_error", want: llm.KindTimeout},
+		{name: "overloaded_error", status: 200, errType: "overloaded_error", want: llm.KindOverloaded},
 		{name: "unknown_type_falls_back_to_status_413", status: 413, errType: "unknown_error", want: llm.KindContextOverflow},
 		{name: "unknown_type_falls_back_to_status_429", status: 429, errType: "api_error", want: llm.KindRateLimit},
 		{name: "unknown_type_and_unknown_status_default", status: 418, errType: "api_error", want: llm.KindProvider},
@@ -109,8 +114,13 @@ func TestWrapError(t *testing.T) {
 	}
 
 	nested := fmt.Errorf("request failed: %w", newAnthropicError(t, 529, "overloaded_error"))
-	if !errors.As(wrapError(nested), &llmErr) || llmErr.Kind != llm.KindOverloaded || llmErr.StatusCode != 529 {
-		t.Fatalf("nested wrapError = %+v, want Kind=%q StatusCode=529", llmErr, llm.KindOverloaded)
+	wrappedNested := wrapError(nested)
+	var nestedErr *llm.Error
+	if !errors.As(wrappedNested, &nestedErr) || nestedErr.Kind != llm.KindOverloaded || nestedErr.StatusCode != 529 {
+		t.Fatalf("nested wrapError = %+v, want Kind=%q StatusCode=529", nestedErr, llm.KindOverloaded)
+	}
+	if !errors.Is(wrappedNested, nested) {
+		t.Fatalf("wrapped nested error does not preserve outer wrapper %v", nested)
 	}
 
 	for _, tc := range []struct {

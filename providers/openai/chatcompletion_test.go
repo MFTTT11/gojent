@@ -988,3 +988,87 @@ func TestChatCompletionIncludeThoughtsCompatibility(t *testing.T) {
 		})
 	}
 }
+
+func TestChatCompletionModelID(t *testing.T) {
+	model := newTestChatModel(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if got := model.ModelID(); got != "gpt-test" {
+		t.Fatalf("ModelID() = %q, want %q", got, "gpt-test")
+	}
+}
+
+func TestChatCompletionStreamRefusal(t *testing.T) {
+	t.Run("streams refusal chunks into canonical RefusalPart", func(t *testing.T) {
+		model := newTestChatModel(t, chatHandler(t, nil,
+			chatChunk(map[string]any{"role": "assistant", "refusal": "I cannot "}, ""),
+			chatChunk(map[string]any{"refusal": "assist with that."}, "stop"),
+			chatUsageChunk(),
+		))
+
+		stream, err := model.Stream(context.Background(), &llm.Request{
+			Messages: []llm.Message{llm.UserMessage("restricted")},
+		})
+		if err != nil {
+			t.Fatalf("Stream: %v", err)
+		}
+		resp := llmtest.Collect(t, stream)
+		if len(resp.Message.Content) != 1 {
+			t.Fatalf("parts = %d, want 1", len(resp.Message.Content))
+		}
+		refusal, ok := resp.Message.Content[0].(*llm.RefusalPart)
+		if !ok {
+			t.Fatalf("part[0] = %T, want *llm.RefusalPart", resp.Message.Content[0])
+		}
+		if refusal.Text != "I cannot assist with that." {
+			t.Fatalf("refusal text = %q, want %q", refusal.Text, "I cannot assist with that.")
+		}
+	})
+
+	t.Run("rejects refusal delta after refusal part ended", func(t *testing.T) {
+		s := &chatCompletionStream{
+			reasoningIndex: -1,
+			textIndex:      -1,
+			refusalIndex:   0,
+			refusalEnded:   true,
+		}
+		err := s.appendRefusal("late refusal")
+		if !errors.Is(err, llm.ErrInvalidPart) {
+			t.Fatalf("appendRefusal after end = %v, want ErrInvalidPart", err)
+		}
+	})
+}
+
+func TestChatArguments(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   json.RawMessage
+		want    string
+		wantErr error
+	}{
+		{name: "empty input", input: nil, want: "{}"},
+		{name: "whitespace only", input: json.RawMessage("   "), want: "{}"},
+		{name: "null literal", input: json.RawMessage("null"), want: "{}"},
+		{name: "padded null literal", input: json.RawMessage(" null "), want: "{}"},
+		{name: "valid JSON trimmed", input: json.RawMessage(`  {"city":"Istanbul"}  `), want: `{"city":"Istanbul"}`},
+		{name: "invalid JSON rejected", input: json.RawMessage(`{"city":`), wantErr: llm.ErrInvalidToolCall},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := chatArguments(tc.input)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("chatArguments(%q) err = %v, want %v", tc.input, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("chatArguments(%q) unexpected err = %v", tc.input, err)
+			}
+			if got != tc.want {
+				t.Fatalf("chatArguments(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}

@@ -116,3 +116,19 @@ func TestExecuteCommand_TimeoutKillsChildProcesses(t *testing.T) {
 		t.Errorf("timeout took %v; child processes kept the output pipes open", elapsed)
 	}
 }
+
+func TestExecuteCommand_AnnotationsAndExecutionMode(t *testing.T) {
+	cmdTool, err := exec.NewExecuteCommandTool()
+	if err != nil {
+		t.Fatalf("NewExecuteCommandTool: %v", err)
+	}
+
+	spec := cmdTool.Spec()
+	wantAnnotations := tool.Annotations{Destructive: true, OpenWorld: true}
+	if spec.Annotations != wantAnnotations {
+		t.Errorf("Annotations = %+v, want %+v", spec.Annotations, wantAnnotations)
+	}
+	if spec.ExecutionMode != tool.ExecutionSequential {
+		t.Errorf("ExecutionMode = %q, want %q", spec.ExecutionMode, tool.ExecutionSequential)
+	}
+}

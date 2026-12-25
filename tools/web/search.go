@@ -45,6 +45,10 @@ func NewWebSearchTool(provider SearchProvider) (tool.Tool, error) {
 	return tool.New(tool.Config[SearchInput, SearchOutput]{
 		ID:          "web_search",
 		Description: "Search the web for query terms and return relevant pages with titles, URLs, and snippets.",
+		Annotations: tool.Annotations{
+			ReadOnly:  true,
+			OpenWorld: true,
+		},
 		Execute: func(ctx context.Context, in SearchInput) (SearchOutput, error) {
 			if in.Query == "" {
 				return SearchOutput{}, fmt.Errorf("web_search: query cannot be empty")

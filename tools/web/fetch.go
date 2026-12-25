@@ -82,6 +82,10 @@ func NewWebFetchTool(cfg ...FetchConfig) (tool.Tool, error) {
 	return tool.New(tool.Config[FetchInput, FetchOutput]{
 		ID:          "web_fetch",
 		Description: "Fetch content from a URL via HTTP GET with optional HTML text extraction.",
+		Annotations: tool.Annotations{
+			ReadOnly:  true,
+			OpenWorld: true,
+		},
 		Execute: func(ctx context.Context, in FetchInput) (FetchOutput, error) {
 			if in.URL == "" {
 				return FetchOutput{}, fmt.Errorf("web_fetch: url cannot be empty")

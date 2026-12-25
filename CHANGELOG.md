@@ -12,6 +12,9 @@ Until v1, minor releases may include breaking changes; call them out explicitly.
 
 ### Fixed
 
+- `tools/exec`: normalize `Config.BaseDir` and enforce symlink-resolved
+  working-directory containment in foreground `NewExecuteCommandTool`,
+  rejecting escaping paths and symlinks with `exec.ErrWorkingDirOutsideBase`.
 - `core/agent`: enforce fail-closed capability checks for non-level
   `llm.ReasoningConfig` (`BudgetTokens > 0`, `IncludeThoughts: true`),
   `*llm.FilePart` inside `*llm.ToolResultPart`, and mixed-case MIME types.

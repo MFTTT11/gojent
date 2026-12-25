@@ -65,6 +65,9 @@ type ResourceContent struct {
 // The list is cached and refreshed when the server signals a resources list
 // change or after Reconnect.
 func (c *Client) Resources(ctx context.Context, server string) ([]Resource, error) {
+	if c == nil {
+		return nil, ErrClientClosed
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -114,6 +117,9 @@ func (c *Client) Resources(ctx context.Context, server string) ([]Resource, erro
 // following pagination. The list is cached and refreshed when the server
 // signals a resources list change or after Reconnect.
 func (c *Client) ResourceTemplates(ctx context.Context, server string) ([]ResourceTemplate, error) {
+	if c == nil {
+		return nil, ErrClientClosed
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -250,6 +256,14 @@ func cloneTemplates(templates []ResourceTemplate) []ResourceTemplate {
 // a text part or a file part with a MIME type; content is never dropped, and
 // empty payloads are reported as ErrEmptyContent.
 func (c *Client) ReadResource(ctx context.Context, server, uri string) ([]ResourceContent, error) {
+	if c == nil {
+		return nil, ErrClientClosed
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	if strings.TrimSpace(uri) == "" {
 		return nil, errors.New("mcp: read resource: uri is required")
 	}

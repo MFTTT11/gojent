@@ -9,8 +9,11 @@ Until v1, minor releases may include breaking changes; call them out explicitly.
 
 ## [Unreleased]
 
-Changes land here until a release. When cutting a version, move the entries
-under a new `## [x.y.z] - YYYY-MM-DD` heading.
+### Fixed
+
+- Guard `nil` `*Client` in `lookupServer` and enforce consistent `nil`-client and
+  pre-call `ctx.Err()` checks across `Resources`, `ResourceTemplates`,
+  `ReadResource`, `Prompts`, and `GetPrompt`.
 
 ## [0.4.0] - 2026-12-12
 

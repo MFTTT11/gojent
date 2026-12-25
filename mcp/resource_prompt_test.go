@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ijaidev/gojent/core/llm"
@@ -432,4 +433,94 @@ func findPrompt(t *testing.T, prompts []Prompt, name string) Prompt {
 	}
 	t.Fatalf("prompt %q not found", name)
 	return Prompt{}
+}
+
+func TestResourceAndPromptErrorPaths(t *testing.T) {
+	ctx := context.Background()
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+
+	t.Run("nil client returns ErrClientClosed", func(t *testing.T) {
+		var nilClient *Client
+		if _, err := nilClient.Resources(ctx, "ctx"); !errors.Is(err, ErrClientClosed) {
+			t.Errorf("Resources(nil) = %v, want ErrClientClosed", err)
+		}
+		if _, err := nilClient.ResourceTemplates(ctx, "ctx"); !errors.Is(err, ErrClientClosed) {
+			t.Errorf("ResourceTemplates(nil) = %v, want ErrClientClosed", err)
+		}
+		if _, err := nilClient.ReadResource(ctx, "ctx", "test://resources/text"); !errors.Is(err, ErrClientClosed) {
+			t.Errorf("ReadResource(nil) = %v, want ErrClientClosed", err)
+		}
+		if _, err := nilClient.Prompts(ctx, "ctx"); !errors.Is(err, ErrClientClosed) {
+			t.Errorf("Prompts(nil) = %v, want ErrClientClosed", err)
+		}
+		if _, err := nilClient.GetPrompt(ctx, "ctx", "greet", nil); !errors.Is(err, ErrClientClosed) {
+			t.Errorf("GetPrompt(nil) = %v, want ErrClientClosed", err)
+		}
+	})
+
+	t.Run("closed client returns ErrClientClosed", func(t *testing.T) {
+		client := connectContextServer(t, newContextServer())
+		if err := client.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if _, err := client.Resources(ctx, "ctx"); !errors.Is(err, ErrClientClosed) {
+			t.Errorf("Resources(closed) = %v, want ErrClientClosed", err)
+		}
+		if _, err := client.ResourceTemplates(ctx, "ctx"); !errors.Is(err, ErrClientClosed) {
+			t.Errorf("ResourceTemplates(closed) = %v, want ErrClientClosed", err)
+		}
+		if _, err := client.ReadResource(ctx, "ctx", "test://resources/text"); !errors.Is(err, ErrClientClosed) {
+			t.Errorf("ReadResource(closed) = %v, want ErrClientClosed", err)
+		}
+		if _, err := client.Prompts(ctx, "ctx"); !errors.Is(err, ErrClientClosed) {
+			t.Errorf("Prompts(closed) = %v, want ErrClientClosed", err)
+		}
+		if _, err := client.GetPrompt(ctx, "ctx", "greet", nil); !errors.Is(err, ErrClientClosed) {
+			t.Errorf("GetPrompt(closed) = %v, want ErrClientClosed", err)
+		}
+	})
+
+	t.Run("unknown server, blank uri/name, and pre-canceled context", func(t *testing.T) {
+		client := connectContextServer(t, newContextServer())
+
+		if _, err := client.Resources(ctx, "missing"); err == nil {
+			t.Error("Resources(missing) = nil, want error")
+		}
+		if _, err := client.ResourceTemplates(ctx, "missing"); err == nil {
+			t.Error("ResourceTemplates(missing) = nil, want error")
+		}
+		if _, err := client.ReadResource(ctx, "missing", "test://resources/text"); err == nil {
+			t.Error("ReadResource(missing) = nil, want error")
+		}
+		if _, err := client.Prompts(ctx, "missing"); err == nil {
+			t.Error("Prompts(missing) = nil, want error")
+		}
+		if _, err := client.GetPrompt(ctx, "missing", "greet", nil); err == nil {
+			t.Error("GetPrompt(missing) = nil, want error")
+		}
+
+		if _, err := client.ReadResource(ctx, "ctx", "   "); err == nil || !strings.Contains(err.Error(), "uri is required") {
+			t.Errorf("ReadResource(blank uri) = %v, want uri is required error", err)
+		}
+		if _, err := client.GetPrompt(ctx, "ctx", "   ", nil); err == nil || !strings.Contains(err.Error(), "name is required") {
+			t.Errorf("GetPrompt(blank name) = %v, want name is required error", err)
+		}
+
+		if _, err := client.Resources(canceledCtx, "ctx"); !errors.Is(err, context.Canceled) {
+			t.Errorf("Resources(canceled) = %v, want context.Canceled", err)
+		}
+		if _, err := client.ResourceTemplates(canceledCtx, "ctx"); !errors.Is(err, context.Canceled) {
+			t.Errorf("ResourceTemplates(canceled) = %v, want context.Canceled", err)
+		}
+		if _, err := client.ReadResource(canceledCtx, "ctx", "test://resources/text"); !errors.Is(err, context.Canceled) {
+			t.Errorf("ReadResource(canceled) = %v, want context.Canceled", err)
+		}
+		if _, err := client.Prompts(canceledCtx, "ctx"); !errors.Is(err, context.Canceled) {
+			t.Errorf("Prompts(canceled) = %v, want context.Canceled", err)
+		}
+		if _, err := client.GetPrompt(canceledCtx, "ctx", "greet", nil); !errors.Is(err, context.Canceled) {
+			t.Errorf("GetPrompt(canceled) = %v, want context.Canceled", err)
+		}
+	})
 }

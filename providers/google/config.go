@@ -75,8 +75,8 @@ func (m *Model) convertConfig(req *llm.Request, systemInstruction *genai.Content
 
 		// Gemini rejects thinking_budget and thinking_level together.
 		if !hasLevel && reasoning.BudgetTokens != nil {
-			if *reasoning.BudgetTokens < 0 {
-				return nil, fmt.Errorf("%w: negative reasoning budget %d", llm.ErrUnsupported, *reasoning.BudgetTokens)
+			if *reasoning.BudgetTokens < 0 || int64(*reasoning.BudgetTokens) > math.MaxInt32 {
+				return nil, fmt.Errorf("%w: reasoning budget %d", llm.ErrUnsupported, *reasoning.BudgetTokens)
 			}
 			budget := int32(*reasoning.BudgetTokens)
 			gCfg.ThinkingBudget = &budget
@@ -122,6 +122,7 @@ func convertTools(req *llm.Request, cfg *genai.GenerateContentConfig) error {
 	}
 
 	declarations := make([]*genai.FunctionDeclaration, 0, len(req.Tools))
+	names := make(map[string]struct{}, len(req.Tools))
 	for _, definition := range req.Tools {
 		if definition.EffectiveKind() != llm.ToolKindFunction {
 			return fmt.Errorf("%w: google does not support %q tools", llm.ErrUnsupported, definition.EffectiveKind())
@@ -129,6 +130,10 @@ func convertTools(req *llm.Request, cfg *genai.GenerateContentConfig) error {
 		if definition.Name == "" {
 			return fmt.Errorf("%w: tool definition has no name", llm.ErrInvalidToolCall)
 		}
+		if _, duplicate := names[definition.Name]; duplicate {
+			return fmt.Errorf("%w: duplicate tool %q", llm.ErrInvalidToolCall, definition.Name)
+		}
+		names[definition.Name] = struct{}{}
 		declarations = append(declarations, &genai.FunctionDeclaration{
 			Name:                 definition.Name,
 			Description:          definition.Description,
@@ -141,6 +146,20 @@ func convertTools(req *llm.Request, cfg *genai.GenerateContentConfig) error {
 		return nil
 	}
 	config := &genai.FunctionCallingConfig{}
+	if req.ToolChoice.Name != "" {
+		switch req.ToolChoice.Mode {
+		case "", llm.ToolChoiceAuto, llm.ToolChoiceRequired:
+		default:
+			return fmt.Errorf("%w: tool choice mode %q with a forced tool", llm.ErrUnsupported, req.ToolChoice.Mode)
+		}
+		if _, declared := names[req.ToolChoice.Name]; !declared {
+			return fmt.Errorf("%w: unknown tool choice %q", llm.ErrUnsupported, req.ToolChoice.Name)
+		}
+		config.Mode = genai.FunctionCallingConfigModeAny
+		config.AllowedFunctionNames = []string{req.ToolChoice.Name}
+		cfg.ToolConfig = &genai.ToolConfig{FunctionCallingConfig: config}
+		return nil
+	}
 	switch req.ToolChoice.Mode {
 	case "", llm.ToolChoiceAuto:
 		config.Mode = genai.FunctionCallingConfigModeAuto
@@ -150,10 +169,6 @@ func convertTools(req *llm.Request, cfg *genai.GenerateContentConfig) error {
 		config.Mode = genai.FunctionCallingConfigModeAny
 	default:
 		return fmt.Errorf("%w: tool choice mode %q", llm.ErrUnsupported, req.ToolChoice.Mode)
-	}
-	if req.ToolChoice.Name != "" {
-		config.Mode = genai.FunctionCallingConfigModeAny
-		config.AllowedFunctionNames = []string{req.ToolChoice.Name}
 	}
 	cfg.ToolConfig = &genai.ToolConfig{FunctionCallingConfig: config}
 	return nil

@@ -9,8 +9,12 @@ Until v1, minor releases may include breaking changes; call them out explicitly.
 
 ## [Unreleased]
 
-Changes land here until a release. When cutting a version, move the entries
-under a new `## [x.y.z] - YYYY-MM-DD` heading.
+### Fixed
+
+- Reject duplicate tool names with `llm.ErrInvalidToolCall`, reject conflicting
+  or undeclared named `ToolChoice` configurations with `llm.ErrUnsupported`,
+  and reject `ReasoningConfig.BudgetTokens > math.MaxInt32` with
+  `llm.ErrUnsupported` before dispatching requests.
 
 ## [0.2.0] - 2026-12-08
 

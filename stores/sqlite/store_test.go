@@ -2,10 +2,12 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ijaidev/gojent/core/llm"
 	"github.com/ijaidev/gojent/core/session"
@@ -92,7 +94,7 @@ func TestStore_PersistsReplayState(t *testing.T) {
 		t.Errorf("reasoning metadata = %v", signature)
 	}
 	var callSignature map[string]string
-	if err := call.Meta().Get("test", &callSignature); err != nil {
+	if err := assistant.Content[2].Meta().Get("test", &callSignature); err != nil {
 		t.Fatalf("Get call metadata: %v", err)
 	}
 	if callSignature["call_signature"] != "xyz" {
@@ -264,4 +266,111 @@ func TestNew_EmptyDSNUsesMemory(t *testing.T) {
 	if err := store.Append(context.Background(), session.Session{ID: "s"}, llm.UserMessage("x")); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
+}
+
+func TestNewWithDB(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("nil db returns error", func(t *testing.T) {
+		if _, err := sqlite.NewWithDB(nil); err == nil {
+			t.Fatal("expected error for nil *sql.DB")
+		}
+	})
+
+	t.Run("auto migrate enabled persists messages", func(t *testing.T) {
+		db, err := sql.Open(sqlite.DefaultDriverName, ":memory:")
+		if err != nil {
+			t.Fatalf("sql.Open: %v", err)
+		}
+		store, err := sqlite.NewWithDB(db, sqlite.WithAutoMigrate(true))
+		if err != nil {
+			_ = db.Close()
+			t.Fatalf("NewWithDB: %v", err)
+		}
+		defer func() { _ = store.Close() }()
+
+		sess := session.Session{ID: "wrapped"}
+		if err := store.Append(ctx, sess, llm.UserMessage("hello")); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+		got, err := store.Load(ctx, sess)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(got) != 1 || got[0].Text() != "hello" {
+			t.Fatalf("loaded = %+v, want single hello message", got)
+		}
+	})
+
+	t.Run("auto migrate disabled requires explicit Migrate", func(t *testing.T) {
+		db, err := sql.Open(sqlite.DefaultDriverName, ":memory:")
+		if err != nil {
+			t.Fatalf("sql.Open: %v", err)
+		}
+		store, err := sqlite.NewWithDB(db, sqlite.WithAutoMigrate(false))
+		if err != nil {
+			_ = db.Close()
+			t.Fatalf("NewWithDB: %v", err)
+		}
+		defer func() { _ = store.Close() }()
+
+		sess := session.Session{ID: "manual"}
+		if err := store.Append(ctx, sess, llm.UserMessage("before")); err == nil {
+			t.Fatal("expected Append to fail before Migrate when WithAutoMigrate(false)")
+		}
+		if err := store.Migrate(ctx); err != nil {
+			t.Fatalf("Migrate: %v", err)
+		}
+		if err := store.Append(ctx, sess, llm.UserMessage("after")); err != nil {
+			t.Fatalf("Append after Migrate: %v", err)
+		}
+	})
+}
+
+func TestNew_Options(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("unknown driver fails cleanly", func(t *testing.T) {
+		if _, err := sqlite.New("", sqlite.WithDriverName("nonexistent-sqlite-driver")); err == nil {
+			t.Fatal("expected error for unknown SQL driver")
+		}
+	})
+
+	t.Run("empty driver name keeps default and pool options apply", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "opts.db")
+		store, err := sqlite.New(
+			path,
+			sqlite.WithDriverName(""),
+			sqlite.WithMaxOpenConns(2),
+			sqlite.WithMaxIdleConns(1),
+			sqlite.WithConnMaxLifetime(time.Minute),
+			sqlite.WithBusyTimeout(2*time.Second),
+			sqlite.WithAutoMigrate(false),
+		)
+		if err != nil {
+			t.Fatalf("New with options: %v", err)
+		}
+		defer func() { _ = store.Close() }()
+
+		if got := store.DB().Stats().MaxOpenConnections; got != 2 {
+			t.Errorf("MaxOpenConnections = %d, want 2", got)
+		}
+		sess := session.Session{ID: "opts"}
+		if err := store.Append(ctx, sess, llm.UserMessage("unmigrated")); err == nil {
+			t.Fatal("expected Append to fail before Migrate when WithAutoMigrate(false)")
+		}
+		if err := store.Migrate(ctx); err != nil {
+			t.Fatalf("Migrate: %v", err)
+		}
+		if err := store.Append(ctx, sess, llm.UserMessage("ok")); err != nil {
+			t.Fatalf("Append after Migrate: %v", err)
+		}
+		got, err := store.Load(ctx, sess)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if len(got) != 1 || got[0].Text() != "ok" {
+			t.Fatalf("loaded = %+v, want ok", got)
+		}
+	})
 }

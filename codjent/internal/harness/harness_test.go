@@ -245,3 +245,254 @@ func TestLoadSkillToolContainmentAndPromptExpansion(t *testing.T) {
 		t.Fatalf("unrecognized $token was modified: %q (%v)", untouched, none)
 	}
 }
+
+func TestSkillCatalogLookupMutationIsolation(t *testing.T) {
+	ws := t.TempDir()
+	userHome := t.TempDir()
+
+	writeFile(t, filepath.Join(ws, ".agents", "skills", "review", "SKILL.md"),
+		"---\nname: review\ndescription: Review code.\nmetadata:\n  author: team\n  tier: core\nallowed-tools: read_file grep\n---\n\nBody.")
+
+	catalog := DiscoverSkills(SkillsConfig{Cwd: ws, UserHome: userHome})
+	got, ok := catalog.Lookup("review")
+	if !ok {
+		t.Fatal("Lookup(review) = false, want true")
+	}
+
+	got.AllowedTools[0] = "mutated_tool"
+	got.AllowedTools = append(got.AllowedTools, "extra_tool")
+	got.Metadata["author"] = "corrupted"
+	got.Metadata["injected"] = "yes"
+
+	again, ok := catalog.Lookup("review")
+	if !ok {
+		t.Fatal("second Lookup(review) = false, want true")
+	}
+	if len(again.AllowedTools) != 2 || again.AllowedTools[0] != "read_file" || again.AllowedTools[1] != "grep" {
+		t.Fatalf("Lookup AllowedTools mutated: %v", again.AllowedTools)
+	}
+	if again.Metadata["author"] != "team" || again.Metadata["injected"] != "" {
+		t.Fatalf("Lookup Metadata mutated: %v", again.Metadata)
+	}
+
+	var nilCatalog *SkillCatalog
+	if _, ok := nilCatalog.Lookup("review"); ok {
+		t.Fatal("nil catalog Lookup returned true")
+	}
+}
+
+func TestSkillFrontmatterEdgeCases(t *testing.T) {
+	ws := t.TempDir()
+	userHome := t.TempDir()
+
+	// Block scalars (|, |-, >, >-), YAML list allowed-tools, and quoted scalars with escapes.
+	writeFile(t, filepath.Join(ws, ".agents", "skills", "literal-pipe", "SKILL.md"),
+		"---\nname: \"literal-pipe\"\ndescription: |\n  Line one.\n  Line two.\nlicense: 'Apache''s 2.0'\ncompatibility: >-\n  Requires Go\n  and git.\nmetadata:\n  note: \"quoted \\\"value\\\"\"\nallowed-tools:\n  - read_file\n  - \"execute_command\"\n  - 'grep'\ndisable-model-invocation: false\n---\n\nBody.")
+	writeFile(t, filepath.Join(ws, ".agents", "skills", "literal-strip", "SKILL.md"),
+		"---\nname: literal-strip\ndescription: |-\n  Stripped line one.\n  Stripped line two.\n---\n\nBody.")
+	writeFile(t, filepath.Join(ws, ".agents", "skills", "folded-block", "SKILL.md"),
+		"---\nname: folded-block\ndescription: >\n  Folded part one\n  and part two.\n---\n\nBody.")
+
+	// Invalid frontmatter entries that must be skipped.
+	writeFile(t, filepath.Join(ws, ".agents", "skills", "dup-name", "SKILL.md"),
+		"---\nname: dup-name\nname: dup-name\ndescription: Duplicate name.\n---\n\nBody.")
+	writeFile(t, filepath.Join(ws, ".agents", "skills", "dup-desc", "SKILL.md"),
+		"---\nname: dup-desc\ndescription: First.\ndescription: Second.\n---\n\nBody.")
+	writeFile(t, filepath.Join(ws, ".agents", "skills", "overlong-desc", "SKILL.md"),
+		"---\nname: overlong-desc\ndescription: "+strings.Repeat("a", maxSkillDescriptionChars+1)+"\n---\n\nBody.")
+	writeFile(t, filepath.Join(ws, ".agents", "skills", "overlong-compat", "SKILL.md"),
+		"---\nname: overlong-compat\ndescription: Valid desc.\ncompatibility: "+strings.Repeat("b", maxSkillCompatibilityChars+1)+"\n---\n\nBody.")
+	writeFile(t, filepath.Join(ws, ".agents", "skills", "bad-disable", "SKILL.md"),
+		"---\nname: bad-disable\ndescription: Invalid bool.\ndisable-model-invocation: maybe\n---\n\nBody.")
+
+	catalog := DiscoverSkills(SkillsConfig{Cwd: ws, UserHome: userHome})
+	if got := len(catalog.Skills()); got != 3 {
+		t.Fatalf("discovered %d skills (%+v), want 3 valid skills", got, catalog.Skills())
+	}
+
+	pipeSkill, ok := catalog.Lookup("literal-pipe")
+	if !ok {
+		t.Fatal("missing literal-pipe")
+	}
+	if pipeSkill.Description != "Line one.\nLine two." {
+		t.Errorf("literal | description = %q", pipeSkill.Description)
+	}
+	if pipeSkill.License != "Apache's 2.0" {
+		t.Errorf("single-quoted license = %q", pipeSkill.License)
+	}
+	if pipeSkill.Compatibility != "Requires Go and git." {
+		t.Errorf("folded >- compatibility = %q", pipeSkill.Compatibility)
+	}
+	if pipeSkill.Metadata["note"] != `quoted "value"` {
+		t.Errorf("escaped metadata note = %q", pipeSkill.Metadata["note"])
+	}
+	wantTools := []string{"read_file", "execute_command", "grep"}
+	if len(pipeSkill.AllowedTools) != len(wantTools) || pipeSkill.AllowedTools[0] != wantTools[0] ||
+		pipeSkill.AllowedTools[1] != wantTools[1] || pipeSkill.AllowedTools[2] != wantTools[2] {
+		t.Errorf("YAML list AllowedTools = %v, want %v", pipeSkill.AllowedTools, wantTools)
+	}
+	if pipeSkill.DisableModelInvocation {
+		t.Error("DisableModelInvocation = true, want false")
+	}
+
+	stripSkill, ok := catalog.Lookup("literal-strip")
+	if !ok || stripSkill.Description != "Stripped line one.\nStripped line two." {
+		t.Errorf("literal |- skill = %+v, ok=%v", stripSkill, ok)
+	}
+	foldedSkill, ok := catalog.Lookup("folded-block")
+	if !ok || foldedSkill.Description != "Folded part one and part two." {
+		t.Errorf("folded > skill = %+v, ok=%v", foldedSkill, ok)
+	}
+	for _, rejected := range []string{"dup-name", "dup-desc", "overlong-desc", "overlong-compat", "bad-disable"} {
+		if _, found := catalog.Lookup(rejected); found {
+			t.Errorf("invalid skill %q was unexpectedly loaded", rejected)
+		}
+	}
+}
+
+func TestLoadSkillEdgeCases(t *testing.T) {
+	ws := t.TempDir()
+	userHome := t.TempDir()
+	outside := t.TempDir()
+
+	skillDir := filepath.Join(ws, ".agents", "skills", "helper")
+	writeFile(t, filepath.Join(skillDir, "SKILL.md"),
+		"---\nname: helper\ndescription: Helper skill.\n---\n\nHelper body.")
+	writeFile(t, filepath.Join(skillDir, "assets", "template.txt"), "Asset template text.")
+	writeFile(t, filepath.Join(outside, "leak.txt"), "OUTSIDE_SECRET")
+	if err := os.MkdirAll(filepath.Join(skillDir, "references"), 0o755); err != nil {
+		t.Fatalf("mkdir references: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "leak.txt"), filepath.Join(skillDir, "references", "escape.txt")); err != nil {
+		t.Fatalf("symlink references/escape.txt: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "leak.txt"), filepath.Join(skillDir, "assets", "escape.txt")); err != nil {
+		t.Fatalf("symlink assets/escape.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "assets", "binary.bin"), []byte{0xff, 0xfe, 0x00}, 0o600); err != nil {
+		t.Fatalf("write non-utf8 asset: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "references", "huge.txt"), []byte(strings.Repeat("x", maxSkillFileBytes+1)), 0o600); err != nil {
+		t.Fatalf("write oversized ref: %v", err)
+	}
+
+	catalog := DiscoverSkills(SkillsConfig{Cwd: ws, UserHome: userHome})
+
+	asset, err := catalog.LoadSkill("helper", "assets/template.txt")
+	if err != nil {
+		t.Fatalf("LoadSkill assets/template.txt: %v", err)
+	}
+	if asset.Resource != "assets/template.txt" || asset.Content != "Asset template text." {
+		t.Fatalf("unexpected asset: %+v", asset)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		catalog  *SkillCatalog
+		skill    string
+		resource string
+	}{
+		{name: "nil catalog", catalog: nil, skill: "helper", resource: ""},
+		{name: "unknown skill", catalog: catalog, skill: "missing", resource: ""},
+		{name: "escaping symlink in references", catalog: catalog, skill: "helper", resource: "references/escape.txt"},
+		{name: "escaping symlink in assets", catalog: catalog, skill: "helper", resource: "assets/escape.txt"},
+		{name: "non-utf8 file", catalog: catalog, skill: "helper", resource: "assets/binary.bin"},
+		{name: "oversized file", catalog: catalog, skill: "helper", resource: "references/huge.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.catalog.LoadSkill(tc.skill, tc.resource); err == nil {
+				t.Fatalf("LoadSkill(%q, %q) succeeded, want error", tc.skill, tc.resource)
+			}
+		})
+	}
+}
+
+func TestExpandSkillPromptEdgeCases(t *testing.T) {
+	ws := t.TempDir()
+	userHome := t.TempDir()
+
+	writeFile(t, filepath.Join(ws, ".agents", "skills", "skill", "SKILL.md"),
+		"---\nname: skill\ndescription: Demo skill.\n---\n\nSkill steps.")
+	catalog := DiscoverSkills(SkillsConfig{Cwd: ws, UserHome: userHome})
+
+	// Punctuation boundaries match ($skill inside parentheses/punctuation).
+	expanded, matched := ExpandSkillPrompt("Please run ($skill), then summarize.", catalog)
+	if len(matched) != 1 || matched[0] != "skill" {
+		t.Fatalf("punctuation matched = %v, want [skill]", matched)
+	}
+	if !strings.Contains(expanded, `<skill name="skill">`) {
+		t.Fatalf("expanded missing skill block:\n%s", expanded)
+	}
+
+	// Non-match prefix $skill_extra must not match $skill.
+	untouched, matched := ExpandSkillPrompt("Use $skill_extra and foo$skill here.", catalog)
+	if len(matched) != 0 || untouched != "Use $skill_extra and foo$skill here." {
+		t.Fatalf("non-match prefix expanded unexpectedly: matched=%v text=%q", matched, untouched)
+	}
+
+	// Duplicate $skill $skill expands only once.
+	deduped, matched := ExpandSkillPrompt("$skill and again $skill!", catalog)
+	if len(matched) != 1 || matched[0] != "skill" {
+		t.Fatalf("duplicate matched = %v, want single [skill]", matched)
+	}
+	if count := strings.Count(deduped, `<skill name="skill">`); count != 1 {
+		t.Fatalf("skill block count = %d, want 1", count)
+	}
+
+	// Nil catalog returns prompt untouched.
+	nilExpanded, nilMatched := ExpandSkillPrompt("$skill run", nil)
+	if nilMatched != nil || nilExpanded != "$skill run" {
+		t.Fatalf("nil catalog = (%q, %v), want untouched", nilExpanded, nilMatched)
+	}
+}
+
+func TestScopedInstructionsTrackerEdgeCases(t *testing.T) {
+	repoRoot := t.TempDir()
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoRoot, ".git"), 0o755); err != nil {
+		t.Fatalf("mkdir .git: %v", err)
+	}
+	writeFile(t, filepath.Join(repoRoot, "AGENTS.md"), "ROOT_RULES")
+	writeFile(t, filepath.Join(repoRoot, "pkg", "AGENTS.md"), "PKG_RULES")
+	writeFile(t, filepath.Join(repoRoot, "other", "AGENTS.md"), "OTHER_RULES")
+	writeFile(t, filepath.Join(outside, "escape.md"), "ESCAPED_SCOPED_RULES")
+	if err := os.MkdirAll(filepath.Join(repoRoot, "badlink"), 0o755); err != nil {
+		t.Fatalf("mkdir badlink: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "escape.md"), filepath.Join(repoRoot, "badlink", "AGENTS.md")); err != nil {
+		t.Fatalf("symlink badlink/AGENTS.md: %v", err)
+	}
+
+	// Nil tracker is a safe no-op.
+	var nilTracker *ScopedInstructionsTracker
+	if got := nilTracker.ForFile("pkg/newdir/missing.go"); got != "" {
+		t.Fatalf("nil tracker ForFile = %q, want empty", got)
+	}
+
+	// Non-existent target file inside a brand-new subdirectory still loads ancestor pkg/AGENTS.md.
+	bundle := LoadStartupInstructions(InstructionsConfig{
+		Cwd:      repoRoot,
+		UserHome: t.TempDir(),
+	})
+	tracker := bundle.NewScopedTracker()
+	got := tracker.ForFile("pkg/newsub/deep/future.go")
+	if !strings.Contains(got, "PKG_RULES") {
+		t.Fatalf("non-existent nested target ForFile = %q, want PKG_RULES", got)
+	}
+
+	// Escaping symlink AGENTS.md must be ignored.
+	if escaped := tracker.ForFile("badlink/file.go"); strings.Contains(escaped, "ESCAPED_SCOPED_RULES") || escaped != "" {
+		t.Fatalf("escaping symlink was loaded: %q", escaped)
+	}
+
+	// Combined byte-budget exhaustion stops lazy loading once startup exhausts MaxBytes.
+	tightBundle := LoadStartupInstructions(InstructionsConfig{
+		Cwd:      repoRoot,
+		UserHome: t.TempDir(),
+		MaxBytes: len("ROOT_RULES"),
+	})
+	tightTracker := tightBundle.NewScopedTracker()
+	if exhausted := tightTracker.ForFile("other/file.go"); exhausted != "" {
+		t.Fatalf("exhausted budget ForFile = %q, want empty", exhausted)
+	}
+}

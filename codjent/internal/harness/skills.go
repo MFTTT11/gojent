@@ -256,6 +256,18 @@ func readBoundedFile(filePath string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+func cloneSkill(s Skill) Skill {
+	s.AllowedTools = slices.Clone(s.AllowedTools)
+	if len(s.Metadata) > 0 {
+		cp := make(map[string]string, len(s.Metadata))
+		for k, v := range s.Metadata {
+			cp[k] = v
+		}
+		s.Metadata = cp
+	}
+	return s
+}
+
 // Skills returns a copy of all discovered skills in deterministic name order.
 func (c *SkillCatalog) Skills() []Skill {
 	if c == nil || len(c.skills) == 0 {
@@ -263,16 +275,7 @@ func (c *SkillCatalog) Skills() []Skill {
 	}
 	out := make([]Skill, len(c.skills))
 	for i := range c.skills {
-		s := c.skills[i]
-		s.AllowedTools = slices.Clone(s.AllowedTools)
-		if len(s.Metadata) > 0 {
-			cp := make(map[string]string, len(s.Metadata))
-			for k, v := range s.Metadata {
-				cp[k] = v
-			}
-			s.Metadata = cp
-		}
-		out[i] = s
+		out[i] = cloneSkill(c.skills[i])
 	}
 	return out
 }
@@ -283,7 +286,10 @@ func (c *SkillCatalog) Lookup(name string) (Skill, bool) {
 		return Skill{}, false
 	}
 	skill, ok := c.byName[strings.TrimSpace(name)]
-	return skill, ok
+	if !ok {
+		return Skill{}, false
+	}
+	return cloneSkill(skill), true
 }
 
 // FormatPromptIndex renders the deterministic Tier-1 skill catalog (name and

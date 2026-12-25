@@ -9,6 +9,12 @@ Until v1, minor releases may include breaking changes; call them out explicitly.
 
 ## [Unreleased]
 
+### Fixed
+
+- `internal/harness`: defensively clone mutable `Skill.AllowedTools` and
+  `Skill.Metadata` fields in `(*SkillCatalog).Lookup` so callers cannot mutate
+  shared session catalog state.
+
 ## [0.8.0] - 2026-12-13
 
 ### Added

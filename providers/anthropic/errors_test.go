@@ -17,7 +17,7 @@ func newAnthropicError(t *testing.T, status int, errType string) *anthropic.Erro
 	t.Helper()
 	apiErr := &anthropic.Error{
 		StatusCode: status,
-		Request:    httptest.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", nil),
+		Request:    httptest.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", http.NoBody),
 		Response:   &http.Response{StatusCode: status},
 	}
 	if errType != "" {
